@@ -5,11 +5,11 @@ import { render, screen } from "@testing-library/react";
 import { EstatusEmpresa, type Empresa } from "@prisma/client";
 
 vi.mock("@/lib/auth/requireUser", () => ({ getUsuarioAutenticado: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { vacante: { findMany: vi.fn() } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { vacante: { findMany: vi.fn() }, perfilComunidad: { findUnique: vi.fn() } } }));
 vi.mock("@/actions/comunidad/publicaciones", () => ({ obtenerMuroComunidadAction: vi.fn() }));
 vi.mock("@/components/comunidad/MuroClient", () => ({ default: () => <div>Muro de prueba</div> }));
 vi.mock("@/components/comunidad/CrearPublicacionModal", () => ({ default: () => <button>Publicar empresa</button> }));
-vi.mock("@/components/comunidad/CrearPublicacionEstudianteModal", () => ({ default: () => null }));
+vi.mock("@/components/comunidad/CrearPublicacionEstudianteModal", () => ({ default: () => <button>Publicar estudiante</button> }));
 
 import ComunidadPage from "./page";
 import EmpresaComunidadPage from "@/app/empresa/(dashboard)/comunidad/page";
@@ -82,5 +82,40 @@ describe.each(paginas)("$nombre", ({ ejecutar }) => {
 
         expect(screen.getByText("Muro de prueba")).toBeInTheDocument();
         expect(prisma.vacante.findMany).not.toHaveBeenCalled();
+    });
+});
+
+describe("DEC-096 la comunidad en beta", () => {
+    const estudiante = {
+        id: 9, correo: "al@utchetumal.edu.mx", rol: "ESTUDIANTE", estadoCuenta: "ACTIVA" as const,
+        verifiedAt: fecha, deletedAt: null, empresa: null, admin: null, estudiante: { id: 3 },
+    };
+
+    it.each(paginas)("$nombre dice que la comunidad está en beta", async ({ ejecutar }) => {
+        vi.mocked(getUsuarioAutenticado).mockResolvedValue(estudiante as never);
+        render(await ejecutar());
+        expect(screen.getByText("Beta")).toBeInTheDocument();
+        expect(screen.getByText(/está en beta: la estamos probando y puede cambiar/)).toBeInTheDocument();
+    });
+
+    it("HZ-69 sin «Presencia Social» el estudiante ve cómo activarla, en lugar de un botón de publicar que falla", async () => {
+        vi.mocked(getUsuarioAutenticado).mockResolvedValue(estudiante as never);
+        vi.mocked(prisma.perfilComunidad.findUnique).mockResolvedValue({ presenciaSocialActiva: false } as never);
+
+        render(await ComunidadPage());
+
+        expect(screen.queryByRole("button", { name: "Publicar estudiante" })).not.toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Configuración" })).toHaveAttribute("href", "/configuracion");
+        expect(prisma.perfilComunidad.findUnique).toHaveBeenCalledWith({ where: { estudianteId: 3 }, select: { presenciaSocialActiva: true } });
+    });
+
+    it("con «Presencia Social» activa puede publicar y no ve el aviso", async () => {
+        vi.mocked(getUsuarioAutenticado).mockResolvedValue(estudiante as never);
+        vi.mocked(prisma.perfilComunidad.findUnique).mockResolvedValue({ presenciaSocialActiva: true } as never);
+
+        render(await ComunidadPage());
+
+        expect(screen.getByRole("button", { name: "Publicar estudiante" })).toBeInTheDocument();
+        expect(screen.queryByText(/activa «Presencia Social en Joby»/)).not.toBeInTheDocument();
     });
 });

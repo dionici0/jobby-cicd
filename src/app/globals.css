@@ -300,6 +300,8 @@ body.modal-open {
   }
 
   /* El contenido de cada página nunca queda tapado por la barra inferior */
+  /* El espacio de abajo deja ver lo último sobre la barra fija. Las páginas no le ponen pb-* ni py-*: las utilidades
+     de Tailwind ganan a esta capa y lo taparían (HZ-140). */
   .m-page {
     flex: 1 1 auto;
     width: 100%;

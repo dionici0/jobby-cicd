@@ -1,6 +1,7 @@
 "use client";
 
 import { enviarSolicitudVerificacion } from "@/actions/perfilEmpresa";
+import EtiquetaBeta from "@/components/comunidad/EtiquetaBeta";
 import { debeMostrarBarraProgreso, empresaAprobada } from "@/lib/perfilEmpresa";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -245,6 +246,7 @@ export default function SidebarEmpresa({ perfil, onClose, funciones = { chat: fa
                 {funciones.comunidad && <Link href="/empresa/comunidad" className={`flex items-center gap-3 p-3.5 rounded-xl font-medium transition-all ${pathname === '/empresa/comunidad' ? 'text-violet-800 bg-violet-50 font-semibold shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50 group'}`}>
                     <svg className={`w-5 h-5 ${pathname === '/empresa/comunidad' ? 'text-violet-600' : 'text-gray-400 group-hover:text-gray-600 transition-colors'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" /></svg>
                     Comunidad
+                    <EtiquetaBeta className="ml-auto" />
                 </Link>}
 
                 {funciones.acreditaciones && <Link href="/empresa/experiencias" className={`flex items-center gap-3 p-3.5 rounded-xl font-medium transition-all ${pathname?.startsWith('/empresa/experiencias') ? 'text-violet-800 bg-violet-50 font-semibold shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50 group'}`}>

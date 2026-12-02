@@ -54,7 +54,18 @@ describe("barras de navegación con los interruptores (RN-GEN-01)", () => {
         unmount();
 
         render(<MobileBottomNav funciones={ENCENDIDOS} />);
-        expect(screen.getAllByRole("link").map((enlace) => enlace.textContent)).toEqual(["Vacantes", "Postulaciones", "Comunidad", "Chat", "Perfil", "Config"]);
+        expect(screen.getAllByRole("link").map((enlace) => enlace.getAttribute("aria-label"))).toEqual(["Vacantes", "Postulaciones", "Comunidad (beta)", "Chat", "Perfil", "Config"]);
+    });
+
+    it("DEC-096 la comunidad lleva la etiqueta «Beta» en la app y en los menús de estudiante y empresa", () => {
+        const app = render(<MobileBottomNav funciones={ENCENDIDOS} />);
+        expect(screen.getByRole("link", { name: "Comunidad (beta)" }).textContent).toContain("Beta");
+        app.unmount();
+        const estudiante = render(<Sidebar funciones={ENCENDIDOS} />);
+        expect(screen.getByRole("link", { name: /Comunidad/ }).textContent).toContain("ComunidadBeta");
+        estudiante.unmount();
+        render(<SidebarEmpresa funciones={{ ...ENCENDIDOS, acreditaciones: false }} />);
+        expect(screen.getByRole("link", { name: /Comunidad/ }).textContent).toContain("ComunidadBeta");
     });
 
     it("sin la prop, las tres barras quedan con todo apagado", () => {

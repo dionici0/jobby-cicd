@@ -32,6 +32,8 @@ export function entornoApp(): Record<string, string> {
         CRON_SECRET: E2E.cronSecret,
         // Como en producción mientras no se decida el aviso de privacidad (KAN-48)
         INTERRUPTOR_CV_IA: "apagado",
+        // Como en producción para la presentación: la comunidad en beta, con el chat apagado (DEC-096)
+        INTERRUPTOR_COMUNIDAD: "true",
     };
 }
 

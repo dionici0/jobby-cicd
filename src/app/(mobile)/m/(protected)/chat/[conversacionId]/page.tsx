@@ -30,7 +30,7 @@ export default async function MobileChatThreadPage({
     return (
         <>
             <MobileHeader title="Conversación" showBack backHref="/m/chat" />
-            <div className="m-page px-2 pt-2 pb-4 space-y-2">
+            <div className="m-page px-2 pt-2 space-y-2">
                 {/* Banner legal obligatorio: visible en cada hilo */}
                 <div className="mx-2">
                     <MobileAlertMonitoreo />

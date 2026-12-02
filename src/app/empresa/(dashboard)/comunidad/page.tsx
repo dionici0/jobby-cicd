@@ -1,4 +1,5 @@
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
+import EtiquetaBeta, { TEXTO_BETA } from "@/components/comunidad/EtiquetaBeta";
 import { prisma } from "@/lib/prisma";
 import { obtenerMuroComunidadAction } from "@/actions/comunidad/publicaciones";
 import MuroClient from "@/components/comunidad/MuroClient";
@@ -44,6 +45,7 @@ export default async function EmpresaComunidadPage() {
                     <div className="inline-flex items-center gap-2 text-xs font-semibold text-violet-700 bg-violet-50 px-2.5 py-1 rounded-full mb-2">
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>Comunidad Profesional Joby</span>
+                        <EtiquetaBeta />
                     </div>
                     <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">
                         Muro de Publicaciones y Novedades
@@ -51,6 +53,7 @@ export default async function EmpresaComunidadPage() {
                     <p className="text-sm text-gray-500 mt-1 max-w-xl">
                         Comparte comunicados, avisos y convocatorias con la comunidad universitaria de la UTCH.
                     </p>
+                    <p className="text-xs text-amber-800 mt-1">{TEXTO_BETA}</p>
                 </div>
 
                 {esEmpresaAprobada && (

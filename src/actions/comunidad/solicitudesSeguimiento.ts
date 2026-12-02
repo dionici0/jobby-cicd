@@ -363,8 +363,9 @@ export async function obtenerSolicitudesSeguimientoRecibidasAction(input?: {
 
         let siguienteCursor: number | null = null;
         if (solicitudes.length > limite) {
-            const next = solicitudes.pop();
-            siguienteCursor = next ? next.id : null;
+            // HZ-138: el cursor es la última solicitud que sí se devuelve; con `skip: 1`, la siguiente página empieza después
+            solicitudes.pop();
+            siguienteCursor = solicitudes[solicitudes.length - 1]?.id ?? null;
         }
 
         return { success: true, solicitudes, siguienteCursor };

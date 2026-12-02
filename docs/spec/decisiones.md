@@ -1797,6 +1797,56 @@ decisiones no se borran; si cambian, se agrega una nueva que reemplaza a la ante
 - **Reglas afectadas:** RN-POS-02, RN-POS-03, RN-POS-04, RN-POS-14, RN-POS-16, RN-VAC-02, RN-VAC-04, RN-GEN-01,
   RN-GEN-05; HZ-135.
 
+### DEC-096 · La comunidad se enciende en beta, con moderación que tiene efecto; el chat sigue apagado
+- **Fecha:** 2026-12-02 · **Decidió:** PM · **Estado:** Vigente (precisa DEC-058 y DEC-049; resuelve en parte HZ-26)
+- **Pregunta:** — (la app de la materia se diseñó alrededor de la comunidad y su APK abre en `/m/comunidad`)
+- **Decisión:**
+  - **La comunidad se enciende como beta:**
+    - es un adicional fuera del núcleo de la versión web institucional;
+    - lleva la etiqueta «Beta» en los menús de estudiante y empresa, en la pestaña de la app y en los muros, con una
+      línea que dice que se está probando;
+    - se enciende con `INTERRUPTOR_COMUNIDAD=true` en cada entorno; el valor por defecto sigue apagado (DEC-090);
+    - el chat sigue apagado (P-GEN-05 sigue abierta).
+  - **La administración es solo web.** Cada reporte nuevo deja un aviso en la campana de los admins activos, con el
+    enlace al caso (RN-NOT-05), sin correo para no gastar la cuota (DEC-066). «Moderación» aparece en el menú del
+    admin con los reportes pendientes.
+  - **Cuatro medidas, todas con efecto:**
+
+| Medida | Efecto |
+|---|---|
+| Descartar | Cierra el reporte sin medida |
+| Ocultar contenido | La publicación o el comentario dejan de verse. Solo aplica a publicaciones del muro y comentarios |
+| Enviar advertencia | Al autor le llega un aviso en la campana y un correo, con el motivo que escribió el admin |
+| Suspender cuenta | La misma acción de la ficha del autor en el panel, con sus reglas, permisos, bitácora y correo. A una **empresa** se le aplica «Suspender empresa» (RN-ADM-03, DEC-026): sus vacantes se pausan y no interactúa en la comunidad. A un **estudiante**, que no tiene suspensión, «Desactivar cuenta» (RN-CTA-11): no puede entrar y sus postulaciones en proceso se cancelan |
+
+  - **Si la cuenta del autor ya está suspendida o desactivada,** «Suspender cuenta» no la vuelve a suspender: solo
+    registra la medida en el reporte. Si otro admin cierra el reporte mientras se aplica la suspensión, el aviso lo
+    dice.
+  - **Solo un admin revierte la suspensión o la desactivación,** desde la ficha del autor. Una cuenta desactivada no
+    se reactiva sola. Lo único que alguien reactiva por su cuenta es su propia baja voluntaria (DEC-011).
+  - **Nada se suspende solo.** Siempre lo decide un admin, para que un grupo no pueda reportar en masa a alguien
+    hasta suspenderlo.
+  - **Reincidencia:** el caso muestra quién es el autor, el estado de su cuenta, su ficha y cuántos reportes más
+    tiene, y cuántos de esos terminaron con medida. La escalada sugerida:
+    - para una empresa: ocultar → advertir → suspender → desactivar desde su ficha;
+    - para un estudiante: ocultar → advertir → desactivar.
+  - **«Restringir publicaciones» deja de ofrecerse.** No tenía efecto, y una restricción solo de la comunidad («no
+    publica por N días») necesita reglas y un cambio de base que quedan para después. Queda en el enum solo por el
+    historial.
+- **Motivo:**
+  - la app es lo que se presenta en la materia y sin comunidad quedaba casi vacía;
+  - la beta deja mostrarla sin prometerla como parte del núcleo;
+  - reutilizar las acciones del panel evita una segunda versión de las reglas de suspensión, como pasaba con las
+    sanciones de la rama `feat/movil` (DEC-095).
+- **Pendiente (fuera de la beta):**
+  - avisar a quien reportó del resultado;
+  - la restricción solo de la comunidad, deshacer «Ocultar» y apelaciones;
+  - reportar perfiles de estudiante y publicaciones de grupos de carrera;
+  - la pantalla de «Bloquear» (HZ-69);
+  - la pantalla de avisos en la app (la advertencia también llega por correo);
+  - el contador de comentarios no baja al ocultar un comentario.
+- **Reglas afectadas:** RN-GEN-01, RN-NOT-05, RN-ADM-03, RN-ADM-07, RN-CTA-11; HZ-26, HZ-69, HZ-136 a HZ-139.
+
 Acuerdos registrados por el equipo antes de este spec, en `LINEA_BASE_UX.md` y `LINEA_BASE_EMPRESA.md`
 ("Confirmado por quien solicita la mejora"), más el diseño de cupos de
 `ANALISIS_FLUJO_POSTULACION_CHAT_VACANTES.md`. El PM los confirma, modifica o retira en las sesiones de

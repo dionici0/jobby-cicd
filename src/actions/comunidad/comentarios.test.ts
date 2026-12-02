@@ -18,7 +18,7 @@ vi.mock("@/lib/notificaciones/crearNotificacion", () => ({ crearNotificacion: vi
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import {
-    crearComentarioAction, obtenerComentariosPublicacionAction, obtenerMasRespuestasHiloAction,
+    crearComentarioAction, eliminarComentarioAction, obtenerComentariosPublicacionAction, obtenerMasRespuestasHiloAction,
 } from "./comentarios";
 import { existeBloqueoBilateral, obtenerOCrearPerfilComunidad } from "./helpers";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
@@ -143,12 +143,27 @@ describe("crearComentarioAction", () => {
     it("RN-GEN-05 no se responde a un comentario de Usuario no disponible", async () => {
         vi.mocked(prisma.publicacion.findUnique).mockResolvedValue(publicacion(perfilEstudiante("ACTIVA")) as never);
         vi.mocked(prisma.comentarioPublicacion.findUnique).mockResolvedValue({
-            id: 1, raizId: null, parentId: null, publicacionId: 77, autorUsuarioId: 60,
+            id: 1, raizId: null, parentId: null, publicacionId: 77, autorUsuarioId: 60, activo: true, ocultoPorModeracion: false,
             autorPerfil: perfilEmpresa("SUSPENDIDA"),
         } as never);
 
         expect(await crearComentarioAction({ publicacionId: 77, contenido: "Hola", parentId: 1 }))
             .toEqual({ success: false, error: AVISO_CUENTA_NO_DISPONIBLE });
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { caso: "borrado", cambios: { activo: false } },
+        { caso: "oculto por la moderación", cambios: { ocultoPorModeracion: true } },
+    ])("DEC-096 no se responde a un comentario $caso", async ({ cambios }) => {
+        vi.mocked(prisma.publicacion.findUnique).mockResolvedValue(publicacion(perfilEstudiante("ACTIVA")) as never);
+        vi.mocked(prisma.comentarioPublicacion.findUnique).mockResolvedValue({
+            id: 1, raizId: null, parentId: null, publicacionId: 77, autorUsuarioId: 60, activo: true, ocultoPorModeracion: false,
+            autorPerfil: perfilEstudiante("ACTIVA"), ...cambios,
+        } as never);
+
+        expect(await crearComentarioAction({ publicacionId: 77, contenido: "Hola", parentId: 1 }))
+            .toEqual({ success: false, error: "Ese comentario ya no está disponible." });
         expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
@@ -222,5 +237,118 @@ describe("crearComentarioAction: «Permitir publicar» y avisos", () => {
 
         expect(await crearComentarioAction({ publicacionId: 77, contenido: "Hola" })).toMatchObject({ success: true });
         expect(crearNotificacion).toHaveBeenCalledWith(tx, expect.objectContaining({ tipo: "COMENTARIO_PUBLICACION", enlace }));
+    });
+});
+
+describe("obtenerComentariosPublicacionAction: qué puede borrar cada quien (HZ-136)", () => {
+    function listar(autorUsuarioIdRaiz: number, creadoPorUsuarioId: number | null) {
+        vi.mocked(prisma.publicacion.findUnique).mockResolvedValue({ creadoPorUsuarioId } as never);
+        vi.mocked(prisma.comentarioPublicacion.findMany)
+            .mockResolvedValueOnce([comentario(1, perfilEstudiante("ACTIVA"), { autorUsuarioId: autorUsuarioIdRaiz })] as never)
+            .mockResolvedValueOnce([comentario(2, perfilEstudiante("ACTIVA"), { parentId: 1, raizId: 1, autorUsuarioId: 61 })] as never);
+        return obtenerComentariosPublicacionAction({ publicacionId: 77 });
+    }
+
+    it("el autor del comentario lo puede borrar y no lo reporta; la respuesta de otro no", async () => {
+        const { comentarios: [raiz] } = await listar(MI_USUARIO_ID, 99);
+        expect(raiz).toMatchObject({ esMio: true, puedeEliminar: true });
+        expect(raiz.respuestas[0]).toMatchObject({ esMio: false, puedeEliminar: false });
+    });
+
+    it("el autor de la publicación puede borrar los comentarios de otros en ella", async () => {
+        const { comentarios: [raiz] } = await listar(61, MI_USUARIO_ID);
+        expect(raiz).toMatchObject({ esMio: false, puedeEliminar: true });
+        expect(raiz.respuestas[0]).toMatchObject({ esMio: false, puedeEliminar: true });
+    });
+
+    it("sin sesión nadie borra y no se consulta la publicación", async () => {
+        vi.mocked(getUsuarioAutenticado).mockResolvedValue(null);
+        const { comentarios: [raiz] } = await listar(61, 99);
+        expect(raiz).toMatchObject({ esMio: false, puedeEliminar: false });
+        expect(prisma.publicacion.findUnique).not.toHaveBeenCalled();
+    });
+});
+
+describe("eliminarComentarioAction (HZ-136)", () => {
+    const tx = {
+        comentarioPublicacion: { updateMany: vi.fn() },
+        publicacion: { update: vi.fn() },
+    };
+
+    beforeEach(() => {
+        vi.mocked(prisma.$transaction).mockImplementation((async (callback: (cliente: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+    });
+
+    function comentarioPropio(parentId: number | null) {
+        vi.mocked(prisma.comentarioPublicacion.findUnique).mockResolvedValue({
+            id: 30, autorPerfilId: MI_PERFIL_ID, activo: true, parentId, publicacionId: 77,
+            publicacion: { autorPerfilId: 9 },
+        } as never);
+    }
+
+    it("borrar una respuesta quita solo esa respuesta, no el comentario de arriba ni el resto del hilo", async () => {
+        comentarioPropio(12);
+        tx.comentarioPublicacion.updateMany.mockResolvedValue({ count: 1 });
+
+        expect(await eliminarComentarioAction({ comentarioId: 30 })).toMatchObject({ success: true });
+
+        expect(tx.comentarioPublicacion.updateMany).toHaveBeenCalledExactlyOnceWith({
+            where: { id: 30, activo: true }, data: { activo: false },
+        });
+        expect(tx.publicacion.update).toHaveBeenCalledWith({ where: { id: 77 }, data: { conteoComentarios: { decrement: 1 } } });
+    });
+
+    it("borrar un comentario raíz se lleva sus respuestas y resta todas del contador", async () => {
+        comentarioPropio(null);
+        tx.comentarioPublicacion.updateMany.mockResolvedValue({ count: 3 });
+
+        await eliminarComentarioAction({ comentarioId: 30 });
+
+        expect(tx.comentarioPublicacion.updateMany).toHaveBeenCalledExactlyOnceWith({
+            where: { publicacionId: 77, activo: true, OR: [{ id: 30 }, { parentId: 30 }] }, data: { activo: false },
+        });
+        expect(tx.publicacion.update).toHaveBeenCalledWith({ where: { id: 77 }, data: { conteoComentarios: { decrement: 3 } } });
+    });
+
+    it("un comentario ya borrado no vuelve a restar del contador", async () => {
+        comentarioPropio(12);
+        tx.comentarioPublicacion.updateMany.mockResolvedValue({ count: 0 });
+
+        await eliminarComentarioAction({ comentarioId: 30 });
+
+        expect(tx.publicacion.update).not.toHaveBeenCalled();
+    });
+
+    it("quien no es autor del comentario ni de la publicación no borra", async () => {
+        vi.mocked(prisma.comentarioPublicacion.findUnique).mockResolvedValue({
+            id: 30, autorPerfilId: 8, activo: true, parentId: 12, publicacionId: 77, publicacion: { autorPerfilId: 9 },
+        } as never);
+
+        expect(await eliminarComentarioAction({ comentarioId: 30 })).toMatchObject({ success: false });
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+});
+
+describe("paginación de comentarios (HZ-138)", () => {
+    it("el cursor es el último comentario que sí se devuelve, así la página siguiente no se salta ninguno", async () => {
+        vi.mocked(prisma.publicacion.findUnique).mockResolvedValue({ creadoPorUsuarioId: 99 } as never);
+        vi.mocked(prisma.comentarioPublicacion.findMany)
+            .mockResolvedValueOnce([1, 2, 3].map((id) => comentario(id, perfilEstudiante("ACTIVA"))) as never)
+            .mockResolvedValueOnce([] as never);
+
+        const { comentarios, siguienteCursor } = await obtenerComentariosPublicacionAction({ publicacionId: 77, limite: 2 });
+
+        expect(comentarios.map((c) => c.id)).toEqual([1, 2]);
+        expect(siguienteCursor).toBe(2);
+    });
+
+    it("eliminar dice cuántos comentarios quitó (la raíz con sus respuestas)", async () => {
+        const tx = { comentarioPublicacion: { updateMany: vi.fn(async () => ({ count: 4 })) }, publicacion: { update: vi.fn() } };
+        vi.mocked(prisma.$transaction).mockImplementation((async (callback: (cliente: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+        vi.mocked(prisma.comentarioPublicacion.findUnique).mockResolvedValue({
+            id: 30, autorPerfilId: MI_PERFIL_ID, activo: true, parentId: null, publicacionId: 77, publicacion: { autorPerfilId: 9 },
+        } as never);
+
+        expect(await eliminarComentarioAction({ comentarioId: 30 })).toMatchObject({ success: true, eliminados: 4 });
     });
 });

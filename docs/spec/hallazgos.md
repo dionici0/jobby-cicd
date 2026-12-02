@@ -42,7 +42,7 @@ hallazgos (DEC-077): el ticket de cada hallazgo está en [`tickets.md`](tickets.
 | HZ-23 | 🟠 Alto | 2 | POS | Aceptar a un candidato crea perfiles de comunidad y una invitación de chat | ✅ DEC-037 | KAN-41 ✅ |
 | HZ-24 | 🟡 Medio | 2 | GEN | El chat en tiempo real no funciona entre instancias de Vercel | DEC-058 (se define después) | — |
 | HZ-25 | 🟡 Medio | 0 | GEN | App móvil no lista para producción y API duplicada expuesta | ✅ DEC-058 (sigue activa) · DEC-064 | KAN-49 |
-| HZ-26 | 🟡 Medio | 2 | ADM | Acciones de moderación sin efecto | ✅ DEC-049 (se documenta y se resuelve después) · DEC-058 | — |
+| HZ-26 | 🟡 Medio | 2 | ADM | Acciones de moderación sin efecto | ✅ DEC-049 · DEC-058 · ✅ DEC-096 | ✅ en parte 2026-12-02, sin ticket (falta avisar a quien reportó) |
 | HZ-27 | 🔴 Crítico | 3-4 | POS/EMP | Postulaciones que nunca reciben respuesta | ✅ DEC-019, DEC-023, DEC-026, DEC-031, DEC-033, DEC-084 | KAN-28 ✅, KAN-37 ✅, KAN-50 ✅, KAN-46 ✅ |
 | HZ-28 | 🟠 Alto | 3-4 | EMP | Empresa suspendida o rechazada sigue viendo CVs y escribiendo por chat | ✅ DEC-019, DEC-026, DEC-029, DEC-064 | KAN-37 ✅ (el chat sigue en pausa, P-GEN-05) |
 | HZ-29 | 🟠 Alto | 3-4 | EMP | Devolver una empresa aprobada a correcciones no pausa sus vacantes | ✅ DEC-019 | KAN-37 ✅ |
@@ -152,6 +152,11 @@ hallazgos (DEC-077): el ticket de cada hallazgo está en [`tickets.md`](tickets.
 | HZ-133 | 🟡 Medio | 2 | VAC | `/vacantes` pesa 298 KB porque lleva cada logo en base64 dos veces, y alguna vez no hidrató | P-GEN-06 (manejo de archivos) | ✅ 2026-11-30 en las imágenes de la empresa, sin ticket (quedan las fotos de estudiantes) |
 | HZ-134 | ⚪ Bajo | 0 | CTA | Quien cierra el aviso de postular sin entrar vuelve a esa vacante al iniciar sesión después desde la portada | ✅ DEC-093 | ✅ 2026-11-30, sin ticket |
 | HZ-135 | 🟡 Medio | 0 | GEN | La barra inferior de la app no quedaba fija: sus clases `m-*` no estaban definidas | ✅ DEC-095 | ✅ 2026-12-01, sin ticket |
+| HZ-136 | 🟠 Alto | 0 | GEN | Borrar una respuesta en la comunidad borraba el hilo completo, con comentarios de otros | ✅ DEC-096 | ✅ 2026-12-02, sin ticket |
+| HZ-137 | ⚪ Bajo | 0 | GEN | La respuesta recién enviada a un comentario se veía dos veces | ✅ DEC-096 | ✅ 2026-12-02, sin ticket |
+| HZ-138 | 🟡 Medio | 0 | GEN | La paginación de la comunidad se saltaba un elemento por página y «Ver más respuestas» repetía las visibles | ✅ DEC-096 | ✅ 2026-12-02, sin ticket |
+| HZ-139 | ⚪ Bajo | 0 | GEN | En la app, «Reportar» y «Eliminar» de los comentarios quedaban fuera de la pantalla | ✅ DEC-096 | ✅ 2026-12-02, sin ticket |
+| HZ-140 | 🟡 Medio | 0 | GEN | En la app, lo último de Comunidad, Perfil y Configuración quedaba debajo de la barra inferior | ✅ DEC-095 · DEC-096 | ✅ 2026-12-02, sin ticket |
 
 ---
 
@@ -914,6 +919,14 @@ hallazgos (DEC-077): el ticket de cada hallazgo está en [`tickets.md`](tickets.
   existe pero no se usa. Ver [`05-administracion.md`](05-administracion.md) §1.5.
 - **Decisión:** DEC-049: se documenta como está y se resuelve junto con la comunidad, que se define
   después (DEC-058).
+- **Resuelto en parte (2026-12-02, DEC-096, lote 12):**
+  - «Moderación» está en el menú, con los reportes pendientes.
+  - Cada reporte nuevo avisa en la campana de los admins.
+  - Las medidas vigentes tienen efecto: la advertencia llega al autor por campana y correo, y «Suspender cuenta»
+    aplica la acción del panel según el autor. «Restringir publicaciones» ya no se ofrece.
+  - Un reporte ya resuelto no se resuelve otra vez, y el caso dice quién es el autor.
+  - Falta avisar a quien reportó del resultado, deshacer «Ocultar» y ocultar perfiles, testimonios y publicaciones
+    de grupo.
 
 ---
 
@@ -1892,4 +1905,66 @@ cuando el PM lo pida (DEC-077).
   - El contenido no dejaba el espacio de la barra, y los botones no daban respuesta al tocarlos.
 - **Resuelto (2026-12-01, DEC-095, lote 11):** `globals.css` define `m-shell`, `m-bottom-nav`, `m-page`, `m-press`,
   `m-no-tap-highlight` y `m-safe-*`, con el diseño de Leonel pero sin `!important`. `MobileShell` usa `m-shell`.
+
+### HZ-136 · Borrar una respuesta en la comunidad borraba el hilo completo, con comentarios de otros
+- **Severidad:** 🟠 Alto · **Verificado** en código y en el navegador (2026-12-02, revisión antes de encender la
+  comunidad)
+- **Evidencia:** `eliminarComentarioAction` (`src/actions/comunidad/comentarios.ts`) tomaba el comentario raíz de la
+  respuesta (`parentId`) y desactivaba la raíz y todas sus respuestas. El botón de borrar aparecía en todos los
+  comentarios, aunque el servidor solo deja borrar al autor del comentario o al de la publicación, y usaba
+  `confirm()` y `alert()`.
+- **Impacto:** quien borraba su propia respuesta borraba también el comentario de otra persona y el resto de la
+  conversación. Cualquiera podía usarlo para borrar comentarios ajenos.
+- **Resuelto (2026-12-02, DEC-096, lote 12):**
+  - Una respuesta se borra sola y un comentario raíz se lleva sus respuestas.
+  - La lista dice si cada comentario es propio y si se puede borrar: el ícono solo sale a quien puede usarlo, y
+    «Reportar» no sale en lo propio.
+  - La confirmación es en línea.
+  - Pruebas en `comentarios.test.ts`, `SeccionComentarios.test.tsx` y el e2e `d-comunidad-beta`.
+
+### HZ-137 · La respuesta recién enviada a un comentario se veía dos veces
+- **Severidad:** ⚪ Bajo · **Verificado** en el navegador (2026-12-02, e2e `d-comunidad-beta`)
+- **Evidencia:** al responder, `SeccionComentarios` agregaba la respuesta a los datos de la consulta y también a
+  `respuestasExtra`, que es para «Ver más respuestas». La pantalla junta las dos listas.
+- **Impacto:** la respuesta salía duplicada hasta recargar la página.
+- **Resuelto (2026-12-02, DEC-096, lote 12):** la respuesta nueva va solo en los datos de la consulta. Prueba en
+  `SeccionComentarios.test.tsx`.
+
+### HZ-138 · La paginación de la comunidad se saltaba un elemento por página y «Ver más respuestas» repetía las visibles
+- **Severidad:** 🟡 Medio · **Verificado** en código (2026-12-02, revisión del lote 12)
+- **Evidencia:**
+  - El muro (`obtenerMuroComunidadAction`), los comentarios, las respuestas y las solicitudes de seguimiento piden
+    `limite + 1`, sacan el último con `pop()` y lo devuelven como cursor. La página siguiente usa `skip: 1`, así que
+    ese elemento no se mostraba nunca.
+  - «Ver N respuestas más» pedía la primera página sin cursor y volvía a traer las respuestas que ya se veían.
+- **Impacto:**
+  - en cada salto de página se perdía una publicación, un comentario, una respuesta o una solicitud;
+  - las respuestas salían repetidas.
+- **Resuelto (2026-12-02, DEC-096, lote 12):**
+  - El cursor es el último elemento que sí se devuelve.
+  - «Ver más respuestas» empieza después de la última visible y no agrega las que ya están.
+  - Pruebas en `comentarios.test.ts`, `publicaciones.test.ts` y `SeccionComentarios.test.tsx`.
+
+### HZ-139 · En la app, «Reportar» y «Eliminar» de los comentarios quedaban fuera de la pantalla
+- **Severidad:** ⚪ Bajo · **Verificado** en Chrome a 430 px (2026-12-02)
+- **Evidencia:** la cabecera del comentario (`renderCabeceraAutor` en `SeccionComentarios.tsx`) no se encogía, y el
+  nombre largo de una carrera empujaba los botones fuera de la tarjeta.
+- **Resuelto (2026-12-02, DEC-096, lote 12):**
+  - La cabecera se recorta (`min-w-0`, `max-w-full`).
+  - En las respuestas, el autor va arriba y el texto abajo.
+  - «N respuestas» baja al borrar una respuesta, y el contador de la tarjeta resta lo que el servidor desactivó.
+
+### HZ-140 · En la app, lo último de Comunidad, Perfil y Configuración quedaba debajo de la barra inferior
+- **Severidad:** 🟡 Medio · **Verificado** en Chrome a 430 px (2026-12-02)
+- **Evidencia:**
+  - Desde el lote 11, `.m-page` está en `@layer components` y reserva el espacio de la barra fija con
+    `padding-bottom`.
+  - Las páginas de comunidad, red, carrera, perfil, configuración y chat le agregaban `pb-6`, `pb-4` o `py-12`. Las
+    utilidades de Tailwind ganan a esa capa y quitaban el espacio.
+- **Impacto:**
+  - la última tarjeta (por ejemplo, el «Responder» de un comentario o «Abrir edición completa» del perfil) quedaba
+    debajo de la barra;
+  - la página no bajaba más, así que no se podía tocar.
+- **Resuelto (2026-12-02, lote 12):** esas páginas ya no ponen relleno inferior, así que usan el de `.m-page`. El
+  comentario en `globals.css` lo advierte.
 

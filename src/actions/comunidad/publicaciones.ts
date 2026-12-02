@@ -503,8 +503,10 @@ export async function obtenerMuroComunidadAction(input?: {
 
         let siguienteCursor: number | null = null;
         if (publicaciones.length > limite) {
-            const nextItem = publicaciones.pop();
-            siguienteCursor = nextItem ? nextItem.id : null;
+            // HZ-138: el cursor es la última publicación que sí se devuelve; con `skip: 1`, la página siguiente empieza
+            // después de ella (antes se perdía una en cada página)
+            publicaciones.pop();
+            siguienteCursor = publicaciones[publicaciones.length - 1]?.id ?? null;
         }
 
         const formatted = publicaciones.map(p => ({

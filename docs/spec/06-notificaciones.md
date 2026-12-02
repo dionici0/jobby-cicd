@@ -71,6 +71,9 @@ Los avisos nunca se borran, salvo al borrar al usuario.
 | Experiencias (recordatorio de acreditación, insignia) | Empresa / estudiante | ✅ | — Se quitaron (PM, 2026-11-22, KAN-43) |
 | Recordatorio de candidatos sin respuesta (días 15 y 27) | Empresa | ✅ (KAN-43) | Cola |
 | Consulta del Centro de ayuda | Admins activos | ✅ Con enlace a la consulta en la bandeja (KAN-44) | Cola, las primeras 20 del día (KAN-44, DEC-066) |
+| Reporte nuevo en la comunidad | Admins activos | ✅ «Reporte nuevo en la comunidad», con enlace al caso en Moderación (DEC-096) | — Sin correo (DEC-066) |
+| Advertencia de moderación | Autor de lo reportado (estudiante o empresa) | ✅ Con el motivo del admin (DEC-096) | Cola, con el motivo (DEC-096) |
+| Suspensión o desactivación desde Moderación | Autor de lo reportado | La de la acción del panel (RN-ADM-03 para la empresa) | La de la acción del panel (RN-ADM-03, RN-CTA-11) |
 | Vacante nueva afín | Estudiante | Código sin usar (HZ-73) | Código sin usar |
 
 ### 1.4 Procesos automáticos (cron)

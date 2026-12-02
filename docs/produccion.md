@@ -1,7 +1,8 @@
 # Poner Joby en producción (ticket 28, KAN-53)
 
 Pasos para dejar Joby en Vercel, en orden. Esta vez es **para la presentación**, todavía sin usuarios reales (DEC-087):
-los correos salen por Resend, el CV con IA se queda encendido y el reloj y la cartelera `/tv` se apagan (DEC-088).
+los correos salen por Resend, el CV con IA se queda encendido, el reloj y la cartelera `/tv` se apagan (DEC-088) y la
+comunidad se enciende en beta, con el chat apagado (DEC-096).
 
 Todo lo que toca la base se hace con tres comandos que leen un archivo `.env.produccion` (git lo ignora, como todo
 `.env*`). Ninguno borra la base ni usa `migrate reset` o `db push`.
@@ -71,10 +72,11 @@ En Vercel → Settings → Environment Variables, en **Production** (y en Previe
 | `IA_PROVEEDOR` y `GEMINI_API_KEY` | Para la presentación, `gemini` y la clave gratuita de Google AI Studio (DEC-094). Con MiniMax, en su lugar `MINIMAX_API_KEY` | Los botones del CV con IA aparecen y fallan. `produccion:revisar` dice qué proveedor usará |
 | `INTERRUPTOR_RELOJ` | `apagado` (DEC-088) | El reloj queda encendido, con sus APIs públicas (HZ-78) |
 | `INTERRUPTOR_TV` | `apagado` (DEC-088) | La cartelera `/tv` sigue abierta |
+| `INTERRUPTOR_COMUNIDAD` | `true` (DEC-096: la comunidad en beta para la presentación) | La comunidad queda apagada: la app pierde su pestaña y el APK que abre en `/m/comunidad` da «no encontrado» |
 
 No pongas `ZEPTOMAIL_TOKEN` hasta que ZeptoMail envíe: con las dos claves gana ZeptoMail (DEC-066). De los demás
-`INTERRUPTOR_*` no pongas ninguno: quedan como vienen (CV con IA y resumen diario encendidos; chat, comunidad,
-testimonios y acreditaciones apagados). `ADMIN_*`, `SEED_*` y `JOBY_TEST_DATABASE_URL` son de los scripts, no de la app.
+`INTERRUPTOR_*` no pongas ninguno: quedan como vienen (CV con IA y resumen diario encendidos; chat, testimonios y
+acreditaciones apagados). `ADMIN_*`, `SEED_*` y `JOBY_TEST_DATABASE_URL` son de los scripts, no de la app.
 
 ## 4. Desplegar
 

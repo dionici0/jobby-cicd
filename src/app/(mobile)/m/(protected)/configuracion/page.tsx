@@ -54,7 +54,7 @@ export default async function MobileConfiguracionPage() {
     return (
         <>
             <MobileHeader title="Configuración" />
-            <div className="m-page px-5 pt-4 pb-6 space-y-6">
+            <div className="m-page px-5 pt-4 space-y-6">
                 {/* Cuenta */}
                 <Section titulo="Cuenta" icono={<Lock className="w-3.5 h-3.5" />}>
                     <div className="px-4 py-3">

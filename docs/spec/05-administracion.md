@@ -108,33 +108,44 @@ solo en la suya, así que «Empresas Activas» ya no las cuenta (DEC-091).
 | Crear o desactivar admins | ✅ KAN-47: el superadmin, en «Personal y Config» | DEC-048 |
 | Enterarse de que una empresa envió su solicitud | ❌ Solo el contador del Dashboard | DEC-055 |
 
-### 1.5 Moderación de comunidad (documentada como está, DEC-049)
+### 1.5 Moderación de comunidad (DEC-049, DEC-096)
 
-- **Comunidad para usuarios:** activa para estudiantes y empresas, sin interruptor. Se llega con
-  "Comunidad" en el menú del estudiante (`Sidebar.tsx:268-280`), de la empresa
-  (`SidebarEmpresa.tsx:240-243`, en cualquier estado) y de la app móvil (`MobileBottomNav.tsx:23`).
-  Incluye muro, comentarios, "me gusta", compartir, seguir, conexiones y grupos por carrera; las
-  publicaciones pueden ser públicas. Sin imágenes.
-- **Reportes:** botón "Reportar" en publicaciones, comentarios y el perfil público de la empresa
-  (`ModalReportar.tsx`). Motivos: spam, acoso, suplantación, fraude o cobro, contenido inapropiado,
-  exposición de datos y otro. Se guarda una copia del contenido reportado (`ReporteEvidencia`).
-- **Panel:** `/admin/moderacion` (ADMIN y SUPERADMIN), fuera del menú. Lista todos los reportes sin
-  paginar; muestra el contenido congelado, el comentario de quien reportó y el historial de decisiones.
-- **Acciones** (`src/actions/comunidad/moderacion.ts:291-370`), todas con motivo obligatorio y registro
-  en `ReporteEvento`:
+- **Comunidad para usuarios:** en beta (DEC-096). Se enciende con `INTERRUPTOR_COMUNIDAD=true` (RN-GEN-01); el chat
+  sigue apagado. Se llega con «Comunidad · Beta» en el menú del estudiante (`Sidebar.tsx`), de la empresa
+  (`SidebarEmpresa.tsx`) y en la pestaña de la app (`MobileBottomNav.tsx`). Incluye muro, comentarios, «me gusta»,
+  compartir, seguir, conexiones y grupos por carrera, sin imágenes. Para publicar y comentar, el estudiante activa
+  «Presencia Social en Joby» en Configuración; el muro se lo avisa.
+- **Reportes:** botón «Reportar» en publicaciones, comentarios y el perfil público de la empresa (`ModalReportar.tsx`),
+  en la web y en la app; no en lo propio. Lo usan estudiantes y empresas. Motivos: spam, acoso, suplantación, fraude o
+  cobro, contenido inapropiado, exposición de datos y otro. Se guarda una copia del contenido (`ReporteEvidencia`). Una
+  persona tiene a lo más un reporte en revisión por cosa, y hasta 5 por minuto.
+- **Aviso al admin:** cada reporte nuevo deja un aviso en la campana de los admins activos, con el enlace al caso
+  (RN-NOT-05). Sin correo (DEC-066).
+- **Panel:** «Moderación» en el menú del admin (ADMIN y SUPERADMIN), con los reportes pendientes, mientras la
+  comunidad o los testimonios estén encendidos. La bandeja muestra:
+  - lo que se reportó, como estaba, y lo que escribió quien reportó;
+  - el autor (estudiante o empresa), el estado de su cuenta y un enlace a su ficha;
+  - cuántos reportes más tiene el autor y cuántos terminaron con medida;
+  - la decisión, con su motivo y el admin que la tomó.
+- **Medidas** (`src/actions/comunidad/moderacion.ts`, `src/lib/comunidad/medidasModeracion.ts`): todas piden un
+  motivo de 5 a 500 caracteres y quedan en `ReporteEvento` y en la bitácora de la escuela (RN-ADM-07). Solo se
+  ofrecen las que aplican al reporte, y un reporte ya resuelto no se resuelve otra vez.
 
-| Acción | Efecto real |
+| Medida | Efecto |
 |---|---|
-| Descartar | Cierra el reporte |
-| Ocultar contenido | Oculta la publicación o el comentario del muro. No se puede deshacer. En perfiles, testimonios o publicaciones de grupo no hace nada (`:344-356`) |
-| Advertencia, Restringir publicaciones, Suspender perfil | **Solo dejan el registro** (HZ-26) |
+| Descartar | Cierra el reporte sin medida |
+| Ocultar contenido | Oculta la publicación o el comentario. Solo publicaciones del muro y comentarios; no se puede deshacer |
+| Enviar advertencia | Aviso en la campana y correo al autor, con el motivo |
+| Suspender cuenta | La acción de la ficha del autor: a la empresa, «Suspender empresa» (RN-ADM-03); al estudiante, «Desactivar cuenta» (RN-CTA-11). Si la cuenta ya está suspendida o desactivada, solo se registra la medida. Si la acción falla, el reporte sigue pendiente. Solo un admin la revierte, desde la ficha |
 
-- **Nadie recibe aviso** (ni el admin de un reporte nuevo, ni quien reportó, ni el reportado). No hay
-  moderación automática ni límite de publicaciones.
-- **Acoplamiento:** chat, experiencias, CV con IA y "seleccionar candidato" usan el perfil de
-  comunidad (`PerfilComunidad`); apagar la comunidad exige separarlos primero. La comunidad se queda
-  como está y se define después (DEC-058).
-- Tamaño: unas 7,500 líneas y 14 de los 48 modelos de la base.
+- «Restringir publicaciones» ya no se ofrece; las decisiones anteriores con esa medida se muestran como «ya no se usa».
+- **Pendiente** (DEC-096):
+  - avisar a quien reportó;
+  - una restricción solo de la comunidad;
+  - deshacer «Ocultar» y apelaciones;
+  - reportar perfiles de estudiante y publicaciones de grupos.
+- **Acoplamiento:** chat, experiencias, CV con IA y «seleccionar candidato» usan el perfil de comunidad
+  (`PerfilComunidad`).
 
 ### 1.6 Qué queda registrado
 

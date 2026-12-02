@@ -112,6 +112,9 @@ Código: ✅ Cumple
     - `/comunidad`, `/empresa/comunidad` y `/m/comunidad` responden «no encontrado», y sus acciones se niegan sin
       tocar la base;
     - en la app, el inicio de sesión lleva al perfil en lugar del muro.
+  - **Comunidad en beta (DEC-096, 2026-12-02):** para la presentación se enciende con `INTERRUPTOR_COMUNIDAD=true` en
+    cada entorno, con el chat apagado. Encendida, lleva la etiqueta «Beta» en los menús de estudiante y empresa, en la
+    pestaña de la app y en los muros, y «Moderación» aparece en el menú del admin. El valor por defecto sigue apagado.
   - **Siguen igual con los dos apagados:**
     - las experiencias, importar el CV con IA y aprobar empresas, que crean el perfil de comunidad cuando lo
       necesitan;

@@ -52,7 +52,7 @@ export default async function MobilePerfilPage() {
     return (
         <>
             <MobileHeader title="Mi perfil" />
-            <div className="m-page px-5 pt-4 pb-6 space-y-5">
+            <div className="m-page px-5 pt-4 space-y-5">
                 {/* Tarjeta de identidad */}
                 <section
                     aria-label="Identidad"

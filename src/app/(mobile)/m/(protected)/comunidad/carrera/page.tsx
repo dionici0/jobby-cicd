@@ -36,7 +36,7 @@ export default async function MobileCarreraPage({ searchParams }: Props) {
                     showBack
                     backHref="/m/comunidad"
                 />
-                <div className="m-page px-5 py-12 text-center">
+                <div className="m-page px-5 pt-12 text-center">
                     <h1 className="text-lg font-bold text-foreground">
                         {res.error || "No fue posible cargar el grupo de carrera."}
                     </h1>
@@ -52,7 +52,7 @@ export default async function MobileCarreraPage({ searchParams }: Props) {
                 showBack
                 backHref="/m/comunidad"
             />
-            <div className="m-page px-4 pt-2 pb-6">
+            <div className="m-page px-4 pt-2">
                 <GrupoCarreraClient
                     grupo={res.grupo}
                     publicacionesIniciales={res.publicaciones || []}

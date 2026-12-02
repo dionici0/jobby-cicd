@@ -3,7 +3,7 @@ import { RolUsuario, type Admin, type Reporte, type User } from "@prisma/client"
 
 const { tx, transaction } = vi.hoisted(() => {
     const tx = {
-        reporte: { update: vi.fn() },
+        reporte: { updateMany: vi.fn(async () => ({ count: 1 })) },
         reporteEvento: { create: vi.fn() },
         publicacion: { update: vi.fn() },
         comentarioPublicacion: { update: vi.fn() },
@@ -24,10 +24,16 @@ vi.mock("@/lib/prisma", () => ({
     },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/actions/adminEmpresas", () => ({ suspenderEmpresa: vi.fn(async () => ({ success: true })) }));
+vi.mock("@/actions/adminCuentas", () => ({ desactivarCuentaAction: vi.fn(async () => ({ success: true })) }));
+vi.mock("@/lib/comunidad/avisosModeracion", () => ({ advertirAlAutor: vi.fn(), avisarReporteALosAdmins: vi.fn() }));
 
 import { obtenerReportesAdminAction, resolverReporteAction } from "./moderacion";
 import { getSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { suspenderEmpresa } from "@/actions/adminEmpresas";
+import { desactivarCuentaAction } from "@/actions/adminCuentas";
+import { advertirAlAutor } from "@/lib/comunidad/avisosModeracion";
 
 const fecha = new Date("2026-09-01");
 const admin: Admin = {
@@ -41,13 +47,27 @@ const cuenta: User & { estudiante: null; empresa: null; admin: Admin | null } = 
     aceptaTerminos: true, terminosAceptadosAt: fecha, aceptaNotificacionesEmpleo: false,
     createdAt: fecha, updatedAt: fecha, estudiante: null, empresa: null, admin,
 };
-const reporte: Reporte = {
+const empresaAutora = {
+    id: 4, nombre_comercial: "Hotel Caribe", estatus_verificacion: "APROBADA",
+    usuario: { id: 40, correo: "rh@hotel.test", estadoCuenta: "ACTIVA" },
+};
+const estudianteAutor = { id: 3, nombre: "Ana", apellidoPaterno: "Paz", usuario: { id: 30, correo: "al@utchetumal.edu.mx", estadoCuenta: "ACTIVA" } };
+const reporte: Reporte & Record<string, unknown> = {
     id: 13, tipoDestino: "PERFIL_EMPRESA", publicacionId: null, perfilReportadoId: 20,
     comentarioId: null, testimonioId: null, publicacionGrupoId: null,
     denunciantePerfilId: 21, denuncianteUsuarioId: 22, tipo: "OTRO",
     motivoExplicacion: null, claveDeduplicacion: "reporte-de-prueba", estatus: "PENDIENTE",
     createdAt: fecha, updatedAt: fecha,
+    publicacion: null, comentario: null, testimonio: null, publicacionGrupo: null,
+    perfilReportado: { estudiante: null, empresa: empresaAutora },
 };
+/** Un reporte de una publicación del muro, con su autor. */
+const deContenido = (destino: "PUBLICACION" | "COMENTARIO", autor: object | null) => ({
+    ...reporte, tipoDestino: destino, perfilReportadoId: null, perfilReportado: null,
+    publicacionId: destino === "PUBLICACION" ? 77 : null, comentarioId: destino === "COMENTARIO" ? 88 : null,
+    publicacion: destino === "PUBLICACION" ? { autorPerfil: autor, empresa: null } : null,
+    comentario: destino === "COMENTARIO" ? { autorPerfil: autor } : null,
+});
 const acciones = [
     { nombre: "obtenerReportesAdminAction", ejecutar: () => obtenerReportesAdminAction() },
     { nombre: "resolverReporteAction", ejecutar: () => resolverReporteAction({ reporteId: 13, accion: "DESCARTE", motivo: "Caso verificado" }) },
@@ -116,3 +136,114 @@ describe("resolverReporteAction", () => {
         } });
     });
 });
+
+describe("resolverReporteAction: medidas (DEC-096)", () => {
+    const resolver = (accion: string, motivo = "Lenguaje ofensivo") =>
+        resolverReporteAction({ reporteId: 13, accion: accion as never, motivo });
+
+    it("DEC-096 un reporte ya resuelto no se vuelve a resolver", async () => {
+        vi.mocked(prisma.reporte.findUnique).mockResolvedValue({ ...reporte, estatus: "DESCARTADO" } as never);
+
+        expect(await resolver("DESCARTE")).toEqual({ error: expect.stringContaining("ya se resolvió") });
+        expect(transaction).not.toHaveBeenCalled();
+    });
+
+    it("DEC-096 si otro admin lo resolvió al mismo tiempo, no se guarda una segunda decisión", async () => {
+        tx.reporte.updateMany.mockResolvedValueOnce({ count: 0 });
+
+        expect(await resolver("DESCARTE")).toEqual({ error: expect.stringContaining("ya se resolvió") });
+        expect(tx.reporte.updateMany).toHaveBeenCalledWith({
+            where: { id: 13, estatus: { in: ["PENDIENTE", "EN_REVISION"] } }, data: { estatus: "DESCARTADO" },
+        });
+        expect(tx.reporteEvento.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { caso: "«Restringir publicaciones» ya no se ofrece", accion: "RESTRINGIR_PUBLICACIONES", motivo: "Motivo válido", error: "Esa medida ya no está disponible." },
+        { caso: "un motivo de menos de 5 caracteres", accion: "DESCARTE", motivo: "  no ", error: "Se requiere un motivo explicativo de al menos 5 caracteres." },
+        { caso: "ocultar un perfil (solo se ocultan publicaciones y comentarios)", accion: "OCULTAR_CONTENIDO", motivo: "Motivo válido", error: "Esa medida no aplica a este reporte." },
+    ])("DEC-096 rechaza $caso sin tocar nada", async ({ accion, motivo, error }) => {
+        expect(await resolver(accion, motivo)).toEqual({ error });
+        expect(transaction).not.toHaveBeenCalled();
+        expect(suspenderEmpresa).not.toHaveBeenCalled();
+    });
+
+    it("DEC-096 sin autor (su cuenta se borró) no hay a quién advertir", async () => {
+        vi.mocked(prisma.reporte.findUnique).mockResolvedValue(deContenido("COMENTARIO", null) as never);
+
+        expect(await resolver("ADVERTENCIA")).toEqual({ error: "Esa medida no aplica a este reporte." });
+        expect(advertirAlAutor).not.toHaveBeenCalled();
+    });
+
+    it("DEC-096 ocultar una publicación la quita del muro", async () => {
+        vi.mocked(prisma.reporte.findUnique).mockResolvedValue(deContenido("PUBLICACION", { estudiante: estudianteAutor, empresa: null }) as never);
+
+        expect(await resolver("OCULTAR_CONTENIDO")).toEqual({ success: true, mensaje: "Listo: el contenido ya no se ve en la comunidad." });
+        expect(tx.publicacion.update).toHaveBeenCalledWith({ where: { id: 77 }, data: { ocultaPorModeracion: true } });
+    });
+
+    it("DEC-096 ocultar un comentario lo quita de la conversación", async () => {
+        vi.mocked(prisma.reporte.findUnique).mockResolvedValue(deContenido("COMENTARIO", { estudiante: estudianteAutor, empresa: null }) as never);
+
+        await resolver("OCULTAR_CONTENIDO");
+        expect(tx.comentarioPublicacion.update).toHaveBeenCalledWith({ where: { id: 88 }, data: { ocultoPorModeracion: true } });
+    });
+
+    it("DEC-096 la advertencia le llega al autor con el motivo, dentro de la misma transacción", async () => {
+        expect(await resolver("ADVERTENCIA")).toEqual({ success: true, mensaje: "Listo: se le envió la advertencia al autor." });
+        expect(advertirAlAutor).toHaveBeenCalledWith(
+            tx, expect.objectContaining({ tipo: "EMPRESA", usuarioId: 40, correo: "rh@hotel.test" }),
+            expect.objectContaining({ id: 13, tipoDestino: "PERFIL_EMPRESA" }), "Lenguaje ofensivo",
+        );
+        expect(tx.reporte.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { estatus: "RESUELTO_SANCIONADO" } }));
+    });
+
+    it("DEC-096 RN-ADM-03 suspender a una empresa usa la suspensión de su ficha y luego cierra el reporte", async () => {
+        expect(await resolver("SUSPENDER_PERFIL")).toEqual({ success: true, mensaje: "Listo: se suspendió la cuenta del autor." });
+        expect(suspenderEmpresa).toHaveBeenCalledExactlyOnceWith(4, "Lenguaje ofensivo");
+        expect(desactivarCuentaAction).not.toHaveBeenCalled();
+        expect(tx.reporteEvento.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accion: "SUSPENDER_PERFIL", estadoNuevo: "RESUELTO_SANCIONADO" }) });
+    });
+
+    it("DEC-096 RN-CTA-11 suspender a un estudiante desactiva su cuenta, como desde su ficha", async () => {
+        vi.mocked(prisma.reporte.findUnique).mockResolvedValue(deContenido("PUBLICACION", { estudiante: estudianteAutor, empresa: null }) as never);
+
+        await resolver("SUSPENDER_PERFIL");
+        expect(desactivarCuentaAction).toHaveBeenCalledExactlyOnceWith(30, "Lenguaje ofensivo");
+        expect(suspenderEmpresa).not.toHaveBeenCalled();
+    });
+
+    it("DEC-096 si la suspensión falla (por ejemplo, ya estaba suspendida), se avisa y el reporte sigue pendiente", async () => {
+        vi.mocked(suspenderEmpresa).mockResolvedValueOnce({ error: "Solo se pueden suspender empresas aprobadas o en correcciones." });
+
+        expect(await resolver("SUSPENDER_PERFIL")).toEqual({ error: "Solo se pueden suspender empresas aprobadas o en correcciones." });
+        expect(transaction).not.toHaveBeenCalled();
+    });
+});
+
+describe("resolverReporteAction: suspender una cuenta que ya está suspendida o a la vez que otro admin (DEC-096)", () => {
+    const suspender = () => resolverReporteAction({ reporteId: 13, accion: "SUSPENDER_PERFIL", motivo: "Reincidencia" });
+    const conEmpresa = (estatus_verificacion: string, estadoCuenta = "ACTIVA") => ({
+        ...reporte, perfilReportado: { estudiante: null, empresa: { ...empresaAutora, estatus_verificacion, usuario: { ...empresaAutora.usuario, estadoCuenta } } },
+    });
+
+    it.each([
+        { caso: "empresa ya suspendida", fixture: () => conEmpresa("SUSPENDIDA") },
+        { caso: "cuenta ya desactivada", fixture: () => conEmpresa("APROBADA", "DESACTIVADA") },
+    ])("DEC-096 con la $caso no se vuelve a suspender: se registra la medida en el reporte", async ({ fixture }) => {
+        vi.mocked(prisma.reporte.findUnique).mockResolvedValue(fixture() as never);
+
+        expect(await suspender()).toEqual({ success: true, mensaje: "Listo: la cuenta ya estaba suspendida; se registró la medida." });
+        expect(suspenderEmpresa).not.toHaveBeenCalled();
+        expect(desactivarCuentaAction).not.toHaveBeenCalled();
+        expect(tx.reporteEvento.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accion: "SUSPENDER_PERFIL" }) });
+    });
+
+    it("DEC-096 si suspendió y otro admin cerró el reporte en ese momento, el aviso lo dice", async () => {
+        tx.reporte.updateMany.mockResolvedValueOnce({ count: 0 });
+
+        expect(await suspender()).toEqual({ error: expect.stringContaining("La cuenta se suspendió, pero otro admin ya había cerrado este reporte") });
+        expect(suspenderEmpresa).toHaveBeenCalledOnce();
+    });
+});
+

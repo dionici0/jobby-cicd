@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import EtiquetaBeta from "@/components/comunidad/EtiquetaBeta";
 import { usePathname } from "next/navigation";
 import {
     Briefcase,
@@ -22,6 +23,8 @@ interface Tab {
     funcion?: "chat" | "comunidad";
     /** Si la pestaña debe mostrar un badge (ej: chats sin leer). */
     badge?: number;
+    /** DEC-096: la función está en beta. */
+    beta?: boolean;
 }
 
 const nav = strings.es.nav;
@@ -31,7 +34,7 @@ const nav = strings.es.nav;
 const tabs: Tab[] = [
     { href: "/m/vacantes", label: nav.vacantes, icon: Briefcase },
     { href: "/m/postulaciones", label: nav.postulaciones, icon: Send },
-    { href: "/m/comunidad", label: nav.comunidad, icon: Users, funcion: "comunidad" },
+    { href: "/m/comunidad", label: nav.comunidad, icon: Users, funcion: "comunidad", beta: true },
     { href: "/m/chat", label: nav.chat, icon: MessageCircle, funcion: "chat" },
     { href: "/m/perfil", label: nav.perfil, icon: User },
     { href: "/m/configuracion", label: nav.config, icon: Settings },
@@ -71,7 +74,7 @@ export function MobileBottomNav({ funciones = { chat: false, comunidad: false } 
                             <Link
                                 href={tab.href}
                                 aria-current={active ? "page" : undefined}
-                                aria-label={tab.label}
+                                aria-label={tab.beta ? `${tab.label} (beta)` : tab.label}
                                 className={cn(
                                     "m-press m-no-tap-highlight",
                                     "relative flex flex-col items-center justify-center",
@@ -101,6 +104,9 @@ export function MobileBottomNav({ funciones = { chat: false, comunidad: false } 
                                         )}
                                         strokeWidth={active ? 2.5 : 2}
                                     />
+                                    {tab.beta && (
+                                        <EtiquetaBeta className="absolute -top-2 left-3.5 px-1 py-px text-[8px] ring-2 ring-background" />
+                                    )}
                                     {typeof tab.badge === "number" &&
                                         tab.badge > 0 && (
                                             <span className="absolute -top-1 -end-1.5 min-w-[16px] h-4 px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold inline-flex items-center justify-center ring-2 ring-background">

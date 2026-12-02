@@ -284,3 +284,19 @@ describe("retirarPublicacionAction", () => {
         expect(revalidatePath).not.toHaveBeenCalledWith("/perfil-publico-empresa/2");
     });
 });
+
+describe("obtenerMuroComunidadAction: paginación (HZ-138)", () => {
+    it("el cursor es la última publicación que sí se devuelve, así la página siguiente no se salta ninguna", async () => {
+        const publicacion = (id: number) => ({
+            id, contenido: `Publicación ${id}`, audiencia: "COMUNIDAD_JOBY", createdAt: new Date(), autorPerfilId: MI_PERFIL_ID,
+            empresa: null, autorPerfil: { estudiante: null, empresa: null }, vacante: null, experiencia: null,
+            conteoReacciones: 0, conteoComentarios: 0, reacciones: [],
+        });
+        vi.mocked(prisma.publicacion.findMany).mockResolvedValue([1, 2, 3].map(publicacion) as never);
+
+        const resultado = await obtenerMuroComunidadAction({ limite: 2 });
+
+        expect(resultado.publicaciones?.map((p) => p.id)).toEqual([1, 2]);
+        expect(resultado.siguienteCursor).toBe(2);
+    });
+});

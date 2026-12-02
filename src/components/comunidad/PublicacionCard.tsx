@@ -433,7 +433,7 @@ export default function PublicacionCard({ publicacion, onRetirada, soloLectura =
                 <SeccionComentarios
                     publicacionId={publicacion.id}
                     onComentarioAgregado={() => setComentariosCount(prev => prev + 1)}
-                    onComentarioEliminado={() => setComentariosCount(prev => Math.max(0, prev - 1))}
+                    onComentarioEliminado={(eliminados) => setComentariosCount(prev => Math.max(0, prev - eliminados))}
                 />
             )}
         </article>

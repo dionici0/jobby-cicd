@@ -47,6 +47,7 @@ un registro sin verificar) se adelanta cambiando la fecha en la base y corriendo
 | `flujo-principal.e2e.ts` | Una empresa nueva aprobada publica 5 vacantes, un estudiante se postula a todas y cada una termina distinto: seleccionado, cierre, vencimiento, retiro de la escuela y baja de la empresa |
 | `a-registro-acceso.e2e.ts` | Bloque A: quién se registra, datos repetidos, el código de verificación, el login, recuperar la contraseña, volver a la vacante y la limpieza de registros sin verificar |
 | `c-app-movil.e2e.ts` | La app (`/m`, DEC-095): la barra, buscar y abrir una vacante, postularse con el modal de la web (estadía) y cancelar y reactivar dentro de los 5 minutos |
+| `d-comunidad-beta.e2e.ts` | La comunidad en beta (DEC-096): activar la presencia social, publicar, comentar, borrar una respuesta sin perder el hilo (HZ-136), reportar, y el admin con el aviso en la campana oculta, advierte (campana y correo) y suspende |
 
 Los nombres de las pruebas llevan la regla del spec que comprueban (`RN-…`, `HZ-…`). Los ayudantes están en `apoyo/`:
 `acciones.ts` (pantallas), `bd.ts` (base y atajos), `correo.ts` (correo falso) y `fixtures.ts` (rótulo y errores).

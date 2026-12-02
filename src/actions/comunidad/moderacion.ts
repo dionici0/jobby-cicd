@@ -11,6 +11,12 @@ import { Prisma, TipoReporte, TipoDestinoReporte, AccionModeracion, EstatusRepor
 import { puedeAcceder } from "@/lib/permisosAdmin";
 import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
 import { ACCION_REPORTE_RESUELTO, ACTOR_ADMIN, OBJETIVO_REPORTE, registrarEnBitacora } from "@/lib/cuentas/bitacora";
+import { ESTATUS_EN_REVISION, MEDIDAS_VIGENTES, RESULTADO_MEDIDA, RESULTADO_YA_SUSPENDIDA, medidasParaReporte } from "@/lib/comunidad/medidasModeracion";
+import { autorDelReporte, INCLUDE_AUTOR_REPORTE } from "@/lib/comunidad/autorReporte";
+import { aCasosModeracion, INCLUDE_CASO_MODERACION } from "@/lib/comunidad/casosModeracion";
+import { advertirAlAutor, avisarReporteALosAdmins } from "@/lib/comunidad/avisosModeracion";
+import { suspenderEmpresa } from "@/actions/adminEmpresas";
+import { desactivarCuentaAction } from "@/actions/adminCuentas";
 
 const crearReporteSchema = z.object({
     tipoDestino: z.nativeEnum(TipoDestinoReporte),
@@ -30,7 +36,23 @@ const crearReporteSchema = z.object({
 /** La misma persona ya tiene un reporte de eso esperando al admin: no se guarda otro. */
 const AVISO_REPORTE_REPETIDO = "Ya reportaste esto y está en revisión. No hace falta enviarlo otra vez.";
 
-const ESTATUS_EN_REVISION: EstatusReporte[] = ["PENDIENTE", "EN_REVISION"];
+const AVISO_REPORTE_YA_RESUELTO = "Este reporte ya se resolvió. Recarga la página para ver la decisión.";
+
+/** La suspensión se aplicó, pero otro admin cerró el reporte en ese momento: el reporte conserva su decisión. */
+const AVISO_SUSPENDIDA_Y_YA_RESUELTO =
+    "La cuenta se suspendió, pero otro admin ya había cerrado este reporte con otra decisión. Revisa su ficha.";
+
+/** Otro admin resolvió el reporte entre la lectura y la escritura: se deshace todo. */
+class ReporteYaResuelto extends Error {}
+
+/** DEC-096: solo las medidas vigentes y un motivo que quede en la bitácora y, en una advertencia, le llegue al autor. */
+const resolverSchema = z.object({
+    reporteId: z.number().int().positive(),
+    accion: z.enum(MEDIDAS_VIGENTES, { message: "Esa medida ya no está disponible." }),
+    motivo: z.string().trim()
+        .min(5, "Se requiere un motivo explicativo de al menos 5 caracteres.")
+        .max(500, "El motivo no puede pasar de 500 caracteres."),
+});
 
 /**
  * HZ-69: la clave la arma el servidor (antes la mandaba la pantalla con la hora, y se podía reportar lo mismo muchas
@@ -255,6 +277,9 @@ export async function crearReporteAction(input: {
                     metadatosSnapshot,
                 }
             });
+
+            // DEC-096 (RN-NOT-05): el reporte llega a la campana de los admins en la misma operación
+            await avisarReporteALosAdmins(tx, nuevoReporte);
         });
 
         return {
@@ -274,10 +299,7 @@ export async function crearReporteAction(input: {
 /**
  * Consulta la cola de casos de moderación (solo administradores).
  */
-export async function obtenerReportesAdminAction(filtro?: {
-    estatus?: EstatusReporte;
-    tipoDestino?: TipoDestinoReporte;
-}) {
+export async function obtenerReportesAdminAction() {
     try {
         const usuario = await getUsuarioAutenticado({ rolesPermitidos: ["ADMIN"], exigirVerificado: false });
         if (!usuario || !usuario.admin) {
@@ -287,28 +309,16 @@ export async function obtenerReportesAdminAction(filtro?: {
             return { error: "No tienes permisos para revisar moderación." };
         }
 
+        // Todos los reportes, sin filtro: los demás reportes de cada autor se cuentan sobre esta misma lista
         const reportes = await prisma.reporte.findMany({
-            where: {
-                estatus: filtro?.estatus,
-                tipoDestino: filtro?.tipoDestino,
-            },
             orderBy: { createdAt: "desc" },
-            include: {
-                evidencia: true,
-                // HZ-36 (KAN-47): del admin solo su nombre; su teléfono y lo demás no llegan al navegador
-                eventos: {
-                    include: { admin: { select: { nombre: true, apellidoPaterno: true } } },
-                    orderBy: { createdAt: "desc" }
-                },
-                publicacion: {
-                    select: { id: true, activa: true, ocultaPorModeracion: true }
-                }
-            }
+            include: INCLUDE_CASO_MODERACION,
         });
 
+        // DEC-096: cada caso dice quién es el autor, el estado de su cuenta y sus demás reportes
         return {
             success: true,
-            reportes
+            reportes: aCasosModeracion(reportes),
         };
     } catch (error: unknown) {
         logger.error("Error al obtener reportes para admin:", error);
@@ -317,13 +327,21 @@ export async function obtenerReportesAdminAction(filtro?: {
 }
 
 /**
- * Resuelve un reporte aplicando la medida motivada y registrando auditoría en ReporteEvento.
+ * DEC-096: resuelve un reporte con una de las 4 medidas vigentes.
+ * - Descartar: se cierra sin medida.
+ * - Ocultar contenido: la publicación o el comentario dejan de verse.
+ * - Enviar advertencia: aviso en la campana y correo al autor, con el motivo.
+ * - Suspender cuenta: la misma acción del panel según el autor (`suspenderEmpresa` o `desactivarCuentaAction`), con sus
+ *   permisos, su bitácora y su correo. Va primero: si falla, el reporte no cambia.
+ * Todo queda en `ReporteEvento` y en la bitácora de la escuela (RN-ADM-07).
  */
 export async function resolverReporteAction(input: {
     reporteId: number;
     accion: AccionModeracion;
     motivo: string;
 }) {
+    // Si la suspensión ya se aplicó y luego otro admin cierra el reporte, el aviso lo dice (no basta «ya se resolvió»)
+    let suspensionAplicada = false;
     try {
         const usuario = await getUsuarioAutenticado({ rolesPermitidos: ["ADMIN"], exigirVerificado: false });
         if (!usuario || !usuario.admin) {
@@ -334,32 +352,45 @@ export async function resolverReporteAction(input: {
             return { error: "No tienes permisos para resolver reportes." };
         }
 
-        const { reporteId, accion, motivo } = input;
-        if (!motivo || motivo.trim().length < 5) {
-            return { error: "Se requiere un motivo explicativo de al menos 5 caracteres." };
+        const entrada = resolverSchema.safeParse(input);
+        if (!entrada.success) {
+            return { error: entrada.error.issues[0]?.message ?? "Datos inválidos." };
         }
+        const { reporteId, accion, motivo } = entrada.data;
 
         const reporte = await prisma.reporte.findUnique({
             where: { id: reporteId },
-            include: { publicacion: true }
+            include: INCLUDE_AUTOR_REPORTE,
         });
-
         if (!reporte) {
             return { error: "El reporte no fue encontrado." };
         }
+        if (!ESTATUS_EN_REVISION.includes(reporte.estatus)) {
+            return { error: AVISO_REPORTE_YA_RESUELTO };
+        }
+        const autor = autorDelReporte(reporte);
+        if (!medidasParaReporte(reporte.tipoDestino, autor?.tipo ?? null).includes(accion)) {
+            return { error: "Esa medida no aplica a este reporte." };
+        }
 
-        const nuevoEstatus: EstatusReporte = accion === "DESCARTE"
-            ? "DESCARTADO"
-            : "RESUELTO_SANCIONADO";
+        // Una cuenta ya suspendida o desactivada no se vuelve a suspender: solo se registra la medida en el reporte
+        const yaSuspendida = autor?.estado === "SUSPENDIDA" || autor?.estado === "DESACTIVADA";
+        if (accion === "SUSPENDER_PERFIL" && autor && !yaSuspendida) {
+            const cuenta = autor.tipo === "EMPRESA" && autor.empresaId !== null
+                ? await suspenderEmpresa(autor.empresaId, motivo)
+                : await desactivarCuentaAction(autor.usuarioId, motivo);
+            if ("error" in cuenta) return { error: cuenta.error };
+            suspensionAplicada = true;
+        }
 
+        const nuevoEstatus: EstatusReporte = accion === "DESCARTE" ? "DESCARTADO" : "RESUELTO_SANCIONADO";
         await prisma.$transaction(async (tx) => {
-            // Actualizar estatus del reporte
-            await tx.reporte.update({
-                where: { id: reporteId },
-                data: { estatus: nuevoEstatus }
+            const cambio = await tx.reporte.updateMany({
+                where: { id: reporteId, estatus: { in: [...ESTATUS_EN_REVISION] } },
+                data: { estatus: nuevoEstatus },
             });
+            if (cambio.count !== 1) throw new ReporteYaResuelto();
 
-            // Registrar bitácora de resolución auditada
             await tx.reporteEvento.create({
                 data: {
                     reporteId,
@@ -367,44 +398,39 @@ export async function resolverReporteAction(input: {
                     accion,
                     estadoAnterior: reporte.estatus,
                     estadoNuevo: nuevoEstatus,
-                    motivoResolucion: motivo.trim(),
+                    motivoResolucion: motivo,
                 }
             });
             // RN-ADM-07 (DEC-050): también en la bitácora de la escuela; el detalle sigue en ReporteEvento
             await registrarEnBitacora(tx, {
                 actor: { tipo: ACTOR_ADMIN, adminId: admin.id }, accion: ACCION_REPORTE_RESUELTO,
-                objetivoTipo: OBJETIVO_REPORTE, objetivoId: reporteId, motivo: motivo.trim(),
+                objetivoTipo: OBJETIVO_REPORTE, objetivoId: reporteId, motivo,
                 antes: { estatus: reporte.estatus }, despues: { estatus: nuevoEstatus, medida: accion },
             });
 
-            // Aplicar efecto sobre el contenido reportado
             if (accion === "OCULTAR_CONTENIDO") {
                 if (reporte.publicacionId) {
-                    await tx.publicacion.update({
-                        where: { id: reporte.publicacionId },
-                        data: { ocultaPorModeracion: true }
-                    });
+                    await tx.publicacion.update({ where: { id: reporte.publicacionId }, data: { ocultaPorModeracion: true } });
                 } else if (reporte.comentarioId) {
-                    await tx.comentarioPublicacion.update({
-                        where: { id: reporte.comentarioId },
-                        data: { ocultoPorModeracion: true }
-                    });
+                    await tx.comentarioPublicacion.update({ where: { id: reporte.comentarioId }, data: { ocultoPorModeracion: true } });
                 }
+            }
+            if (accion === "ADVERTENCIA" && autor) {
+                await advertirAlAutor(tx, autor, reporte, motivo);
             }
         });
 
         revalidatePath("/admin/moderacion");
-        revalidatePath("/comunidad");
+        for (const muro of ["/comunidad", "/empresa/comunidad", "/m/comunidad"]) revalidatePath(muro);
 
-        return {
-            success: true,
-            mensaje: `Reporte resuelto con acción: ${accion}.`
-        };
+        const mensaje = accion === "SUSPENDER_PERFIL" && yaSuspendida ? RESULTADO_YA_SUSPENDIDA : RESULTADO_MEDIDA[accion];
+        return { success: true, mensaje };
     } catch (error: unknown) {
+        if (error instanceof ReporteYaResuelto) {
+            if (suspensionAplicada) logger.error("Suspensión aplicada en un reporte que otro admin ya había cerrado", error);
+            return { error: suspensionAplicada ? AVISO_SUSPENDIDA_Y_YA_RESUELTO : AVISO_REPORTE_YA_RESUELTO };
+        }
         logger.error("Error al resolver reporte:", error);
         return { error: "Ocurrió un error al guardar la resolución del reporte." };
     }
 }
-
-
-

@@ -4,6 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import CompletarPerfilAdminPage from './completar-perfil/page';
+import { estaEncendido } from '@/lib/interruptores';
+import { ESTATUS_EN_REVISION } from '@/lib/comunidad/medidasModeracion';
 
 export default async function AdminLayout({ children }: { children: React.ReactNode; }) {
     const session = await getSession();
@@ -41,8 +43,14 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         esSuperAdmin: admin.esSuperAdmin
     };
 
+    // DEC-096: «Moderación» va en el menú mientras haya algo que se pueda reportar (la comunidad o los testimonios),
+    // con los reportes que esperan una decisión
+    const moderacion = estaEncendido("comunidad") || estaEncendido("testimonios")
+        ? { pendientes: await prisma.reporte.count({ where: { estatus: { in: [...ESTATUS_EN_REVISION] } } }) }
+        : null;
+
     return (
-        <DashboardShellAdmin admin={adminData}>
+        <DashboardShellAdmin admin={adminData} moderacion={moderacion}>
             {children}
         </DashboardShellAdmin>
     );

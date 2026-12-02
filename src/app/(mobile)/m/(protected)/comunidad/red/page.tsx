@@ -43,7 +43,7 @@ export default async function MobileRedPage({ searchParams }: PageProps) {
     return (
         <>
             <MobileHeader title="Mi red" showBack backHref="/m/comunidad" />
-            <div className="m-page px-4 pt-2 pb-6">
+            <div className="m-page px-4 pt-2">
                 <RedEstudiantilClient
                 chatDisponible={estaEncendido("chat")}
                     tabInicial={tabInicial}

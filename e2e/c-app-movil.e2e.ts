@@ -15,10 +15,11 @@ test("M1 · DEC-095 RN-POS-04 RN-POS-16 en la app el estudiante encuentra una va
     });
     await page.setViewportSize({ width: 390, height: 844 });
 
-    await paso(page, "La app abre en Vacantes; con el chat y la comunidad apagados, la barra tiene cuatro pestañas", async () => {
+    await paso(page, "La app abre en Vacantes; con la comunidad en beta y el chat apagado, la barra tiene cinco pestañas", async () => {
         await page.goto("/m/vacantes");
         const barra = page.getByRole("navigation", { name: "Navegación principal" });
-        await expect(barra.getByRole("link")).toHaveText(["Vacantes", "Postulaciones", "Perfil", "Config"]);
+        await expect(barra.getByRole("link")).toHaveText(["Vacantes", "Postulaciones", /^BetaComunidad$/, "Perfil", "Config"]);
+        await expect(barra.getByRole("link", { name: "Comunidad (beta)" })).toBeVisible();
     });
 
     await paso(page, "Busca «Soporte» y abre la vacante", async () => {

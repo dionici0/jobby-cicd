@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import EtiquetaBeta from "@/components/comunidad/EtiquetaBeta";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
@@ -279,6 +280,7 @@ export default function Sidebar({ perfil, onClose, funciones = { chat: false, co
                             )}
                         />
                         <span>Comunidad</span>
+                        <EtiquetaBeta className="ml-auto" />
                     </Link>}
 
                     {/* Mensajes: Abre el dock flotante estilo LinkedIn y da opción de bandeja */}

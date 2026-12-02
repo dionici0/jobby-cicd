@@ -16,7 +16,7 @@ export default function MobileChatPage() {
     return (
         <>
             <MobileHeader title="Mensajes" />
-            <div className="m-page px-2 pt-2 pb-4 space-y-2">
+            <div className="m-page px-2 pt-2 space-y-2">
                 {/* Aviso legal breve en la bandeja (banner completo aparece en cada hilo) */}
                 <div className="m-no-tap-highlight mx-2 flex items-start gap-2 px-3 py-2 rounded-xl bg-secondary/50 border border-border text-[11px] leading-snug text-muted-foreground">
                     <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-primary" />

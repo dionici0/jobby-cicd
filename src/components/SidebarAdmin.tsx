@@ -3,7 +3,7 @@
 import { logoutAdminAction } from "@/actions/auth";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Building2, Users, LogOut, Settings, GraduationCap, Briefcase, Inbox } from "lucide-react";
+import { LayoutDashboard, Building2, Users, LogOut, GraduationCap, Briefcase, Inbox, ShieldAlert } from "lucide-react";
 
 interface SidebarAdminProps {
     admin: {
@@ -11,10 +11,12 @@ interface SidebarAdminProps {
         apellido: string;
         esSuperAdmin: boolean;
     };
+    /** DEC-096: con la comunidad o los testimonios encendidos, «Moderación» y sus reportes pendientes. */
+    moderacion?: { pendientes: number } | null;
     onClose?: () => void;
 }
 
-export default function SidebarAdmin({ admin, onClose }: SidebarAdminProps) {
+export default function SidebarAdmin({ admin, moderacion = null, onClose }: SidebarAdminProps) {
     const pathname = usePathname();
 
     const iniciales = `${admin.nombre.charAt(0)}${admin.apellido.charAt(0)}`.toUpperCase() || "A";
@@ -84,6 +86,21 @@ export default function SidebarAdmin({ admin, onClose }: SidebarAdminProps) {
                     <Inbox className={`w-5 h-5 ${pathname?.startsWith('/admin/consultas') ? 'text-white' : 'text-gray-400 group-hover:text-gray-600 transition-colors'}`} />
                     Consultas
                 </Link>
+
+                {moderacion && (
+                    <Link href="/admin/moderacion" className={`flex items-center gap-3 p-3.5 rounded-xl font-medium transition-all ${pathname?.startsWith('/admin/moderacion') ? 'text-primary-foreground bg-primary shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50 group'}`}>
+                        <ShieldAlert className={`w-5 h-5 ${pathname?.startsWith('/admin/moderacion') ? 'text-white' : 'text-gray-400 group-hover:text-gray-600 transition-colors'}`} />
+                        Moderación
+                        {moderacion.pendientes > 0 && (
+                            <span
+                                aria-label={`${moderacion.pendientes} ${moderacion.pendientes === 1 ? "reporte pendiente" : "reportes pendientes"}`}
+                                className="ml-auto min-w-6 h-6 px-1.5 rounded-full bg-rose-500 text-white text-xs font-bold inline-flex items-center justify-center"
+                            >
+                                {moderacion.pendientes}
+                            </span>
+                        )}
+                    </Link>
+                )}
 
                 {admin.esSuperAdmin && (
                     <Link href="/admin/configuracion" className={`flex items-center gap-3 p-3.5 rounded-xl font-medium transition-all ${pathname?.startsWith('/admin/configuracion') ? 'text-primary-foreground bg-primary shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50 group'}`}>

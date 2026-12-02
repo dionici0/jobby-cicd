@@ -8,6 +8,7 @@ import CrearPublicacionEstudianteModal from "@/components/comunidad/CrearPublica
 import { MobileHeader } from "@/components/mobile/MobileHeader";
 import { notFound } from "next/navigation";
 import { estaEncendido, metadatosSiEncendido } from "@/lib/interruptores";
+import EtiquetaBeta, { TEXTO_BETA } from "@/components/comunidad/EtiquetaBeta";
 
 export const generateMetadata = metadatosSiEncendido("comunidad", {
     title: "Comunidad",
@@ -55,7 +56,11 @@ export default async function MobileComunidadPage() {
                 }
             />
 
-            <div className="m-page px-4 pt-3 pb-6 space-y-4">
+            <div className="m-page px-4 pt-3 space-y-4">
+                <p className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <EtiquetaBeta />
+                    <span>{TEXTO_BETA}</span>
+                </p>
                 {/* CTA de publicar, condicionada al toggle de comunidad */}
                 {usuario?.estudiante && (
                     <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-3.5 py-3 shadow-sm">

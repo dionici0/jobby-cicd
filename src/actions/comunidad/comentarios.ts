@@ -51,16 +51,24 @@ type ComentarioLeido = Prisma.ComentarioPublicacionGetPayload<{ include: typeof 
  * RN-GEN-05 (PM, 2026-11-04): el comentario de una cuenta que ya no se muestra se queda, pero su autor sale
  * como "Usuario no disponible": sin nombre, foto ni datos del perfil. Los propios nunca se ocultan.
  */
-function mostrarAutorComentario<T extends ComentarioLeido>(comentario: T, miUsuarioId: number | null) {
+/**
+ * Quien lee: su cuenta y si es el autor de la publicación. HZ-136: con eso la pantalla solo ofrece borrar lo que el
+ * servidor deja borrar (el autor del comentario o el de la publicación).
+ */
+type Lector = { usuarioId: number | null; esAutorPublicacion: boolean };
+
+function mostrarAutorComentario<T extends ComentarioLeido>(comentario: T, lector: Lector) {
     const { autorPerfil } = comentario;
-    const esMio = miUsuarioId !== null && comentario.autorUsuarioId === miUsuarioId;
+    const esMio = lector.usuarioId !== null && comentario.autorUsuarioId === lector.usuarioId;
+    const permisos = { esMio, puedeEliminar: esMio || lector.esAutorPublicacion };
     // RN-CTA-19: sin autor, la cuenta del estudiante se borró y el comentario se conserva como "Estudiante dado de baja"
     if (!autorPerfil || (!esMio && !perfilVisible(autorPerfil))) {
-        return { ...comentario, autorPerfil: { noDisponible: true as const, dadoDeBaja: !autorPerfil, estudiante: null, empresa: null } };
+        return { ...comentario, ...permisos, autorPerfil: { noDisponible: true as const, dadoDeBaja: !autorPerfil, estudiante: null, empresa: null } };
     }
     const { estudiante, empresa } = autorPerfil;
     return {
         ...comentario,
+        ...permisos,
         autorPerfil: {
             ...autorPerfil,
             noDisponible: false as const,
@@ -153,11 +161,16 @@ export async function crearComentarioAction(input: {
             where: { id: input.parentId },
             select: {
                 id: true, raizId: true, parentId: true, publicacionId: true, autorUsuarioId: true,
+                activo: true, ocultoPorModeracion: true,
                 autorPerfil: { select: SELECT_VISIBILIDAD_PERFIL },
             },
         });
         if (!padre || padre.publicacionId !== pub.id) {
             return { success: false, error: "El comentario padre no pertenece a esta publicación." };
+        }
+        // Un comentario borrado u oculto por la moderación ya no recibe respuestas (no se verían y avisarían al autor)
+        if (!padre.activo || padre.ocultoPorModeracion) {
+            return { success: false, error: "Ese comentario ya no está disponible." };
         }
         if (padre.parentId !== null) {
             return { success: false, error: "Solo se permite responder a comentarios raíz." };
@@ -221,7 +234,7 @@ export async function crearComentarioAction(input: {
 
     return {
         success: true,
-        comentario: mostrarAutorComentario(comentario, usuario.id)
+        comentario: mostrarAutorComentario(comentario, { usuarioId: usuario.id, esAutorPublicacion: pub.creadoPorUsuarioId === usuario.id })
     };
 }
 
@@ -265,44 +278,30 @@ export async function eliminarComentarioAction(input: { comentarioId: number }) 
         return { success: false, error: "No tienes permiso para eliminar este comentario." };
     }
 
-    await prisma.$transaction(async (tx) => {
-        const raices = comentario.parentId === null ? [comentario.id] : (comentario.parentId ? [comentario.parentId] : []);
-        if (raices.length > 0) {
-            const desactivados = await tx.comentarioPublicacion.updateMany({
-                where: {
-                    publicacionId: comentario.publicacionId,
-                    activo: true,
-                    OR: [
-                        { id: { in: raices } },
-                        { parentId: { in: raices } },
-                    ],
-                },
-                data: { activo: false },
+    // HZ-136: una respuesta se borra sola; un comentario raíz se lleva sus respuestas. Antes, borrar una respuesta
+    // desactivaba su raíz y todo el hilo, aunque fueran de otras personas.
+    const esRaiz = comentario.parentId === null;
+    const eliminados = await prisma.$transaction(async (tx) => {
+        const desactivados = await tx.comentarioPublicacion.updateMany({
+            where: esRaiz
+                ? { publicacionId: comentario.publicacionId, activo: true, OR: [{ id: comentario.id }, { parentId: comentario.id }] }
+                : { id: comentario.id, activo: true },
+            data: { activo: false },
+        });
+        if (desactivados.count > 0) {
+            await tx.publicacion.update({
+                where: { id: comentario.publicacionId },
+                data: { conteoComentarios: { decrement: desactivados.count } },
             });
-            if (desactivados.count > 0) {
-                await tx.publicacion.update({
-                    where: { id: comentario.publicacionId },
-                    data: { conteoComentarios: { decrement: desactivados.count } },
-                });
-            }
-        } else {
-            const result = await tx.comentarioPublicacion.updateMany({
-                where: { id: comentario.id, activo: true },
-                data: { activo: false },
-            });
-            if (result.count > 0) {
-                await tx.publicacion.update({
-                    where: { id: comentario.publicacionId },
-                    data: { conteoComentarios: { decrement: 1 } },
-                });
-            }
         }
+        return desactivados.count;
     });
 
     revalidatePath("/comunidad");
     revalidatePath("/empresa/comunidad");
 
-    return { success: true, mensaje: "Comentario eliminado." };
+    // Cuántos se desactivaron (la raíz con sus respuestas): la tarjeta resta eso de su contador
+    return { success: true, mensaje: "Comentario eliminado.", eliminados };
 }
 
 /**
@@ -323,6 +322,10 @@ export async function obtenerComentariosPublicacionAction(input: {
     const limite = input.limite ?? 10;
     const usuario = await getUsuarioAutenticado({ incluirDetalles: false });
     const miUsuarioId = usuario?.id ?? null;
+    const publicacion = miUsuarioId === null ? null : await prisma.publicacion.findUnique({
+        where: { id: input.publicacionId }, select: { creadoPorUsuarioId: true },
+    });
+    const lector: Lector = { usuarioId: miUsuarioId, esAutorPublicacion: miUsuarioId !== null && publicacion?.creadoPorUsuarioId === miUsuarioId };
 
     const raices = await prisma.comentarioPublicacion.findMany({
         where: {
@@ -340,8 +343,9 @@ export async function obtenerComentariosPublicacionAction(input: {
 
     let siguienteCursor: number | null = null;
     if (raices.length > limite) {
-        const next = raices.pop();
-        siguienteCursor = next ? next.id : null;
+        // HZ-138: el cursor es el último elemento que sí se devuelve; con `skip: 1`, la página siguiente empieza después de él.
+        raices.pop();
+        siguienteCursor = raices[raices.length - 1]?.id ?? null;
     }
 
     const raicesIds = raices.map(r => r.id);
@@ -398,8 +402,8 @@ export async function obtenerComentariosPublicacionAction(input: {
             ? (conteosPorRaiz[r.id] ?? todasDelRaiz.length)
             : todasDelRaiz.length;
         return {
-            ...mostrarAutorComentario(r, miUsuarioId),
-            respuestas: todasDelRaiz.slice(0, RESPUESTAS_VISIBLES_POR_RAIZ).map(resp => mostrarAutorComentario(resp, miUsuarioId)),
+            ...mostrarAutorComentario(r, lector),
+            respuestas: todasDelRaiz.slice(0, RESPUESTAS_VISIBLES_POR_RAIZ).map(resp => mostrarAutorComentario(resp, lector)),
             totalRespuestas: totalReal,
             respuestasRestantes: Math.max(0, totalReal - RESPUESTAS_VISIBLES_POR_RAIZ),
         };
@@ -432,7 +436,7 @@ export async function obtenerMasRespuestasHiloAction(input: {
             id: true,
             parentId: true,
             publicacionId: true,
-            publicacion: { select: { autorPerfilId: true, activa: true, ocultaPorModeracion: true, audiencia: true } },
+            publicacion: { select: { autorPerfilId: true, creadoPorUsuarioId: true, activa: true, ocultaPorModeracion: true, audiencia: true } },
         },
     });
 
@@ -478,13 +482,14 @@ export async function obtenerMasRespuestasHiloAction(input: {
 
     let siguienteCursor: number | null = null;
     if (respuestas.length > limite) {
-        const next = respuestas.pop();
-        siguienteCursor = next ? next.id : null;
+        // HZ-138: el cursor es el último elemento que sí se devuelve; con `skip: 1`, la página siguiente empieza después de él.
+        respuestas.pop();
+        siguienteCursor = respuestas[respuestas.length - 1]?.id ?? null;
     }
 
     return {
         success: true,
-        respuestas: respuestas.map(r => mostrarAutorComentario(r, usuario.id)),
+        respuestas: respuestas.map(r => mostrarAutorComentario(r, { usuarioId: usuario.id, esAutorPublicacion: parent.publicacion.creadoPorUsuarioId === usuario.id })),
         siguienteCursor,
     };
 }

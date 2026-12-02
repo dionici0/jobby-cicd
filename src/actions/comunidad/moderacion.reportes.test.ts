@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => {
-    const tx = { reporte: { create: vi.fn(async () => ({ id: 70 })) }, reporteEvidencia: { create: vi.fn() } };
+    const tx = { reporte: { create: vi.fn(async () => ({ id: 70, tipoDestino: "PUBLICACION", tipo: "SPAM" })) }, reporteEvidencia: { create: vi.fn() } };
     return {
         tx,
         usuario: vi.fn(), perfil: vi.fn(), limite: vi.fn(),
-        reportesAnteriores: vi.fn(), publicacion: vi.fn(),
+        reportesAnteriores: vi.fn(), publicacion: vi.fn(), avisarAdmins: vi.fn(),
         transaction: vi.fn(async (fn: (cliente: typeof tx) => Promise<void>) => fn(tx)),
     };
 });
@@ -21,6 +21,7 @@ vi.mock("@/lib/prisma", () => ({
     },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/comunidad/avisosModeracion", () => ({ avisarReporteALosAdmins: mocks.avisarAdmins, advertirAlAutor: vi.fn() }));
 
 import { crearReporteAction } from "./moderacion";
 
@@ -82,5 +83,21 @@ describe("reportes repetidos (HZ-69)", () => {
         expect(await reportarPublicacion()).toEqual({ error: "Enviaste muchos reportes seguidos. Intenta en 42s." });
         expect(mocks.limite).toHaveBeenCalledWith(40, "reporte");
         expect(mocks.publicacion).not.toHaveBeenCalled();
+    });
+});
+
+describe("aviso a los admins (DEC-096, RN-NOT-05)", () => {
+    it("DEC-096 el reporte nuevo llega a la campana de los admins en la misma transacción que lo guarda", async () => {
+        await reportarPublicacion();
+
+        expect(mocks.avisarAdmins).toHaveBeenCalledExactlyOnceWith(mocks.tx, { id: 70, tipoDestino: "PUBLICACION", tipo: "SPAM" });
+    });
+
+    it("DEC-096 un reporte repetido no vuelve a avisar", async () => {
+        mocks.reportesAnteriores.mockResolvedValue([{ estatus: "PENDIENTE" }]);
+
+        await reportarPublicacion();
+
+        expect(mocks.avisarAdmins).not.toHaveBeenCalled();
     });
 });

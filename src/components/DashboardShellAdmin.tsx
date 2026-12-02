@@ -12,16 +12,18 @@ interface DashboardShellAdminProps {
         apellido: string;
         esSuperAdmin: boolean;
     };
+    /** DEC-096: la entrada de Moderación y sus reportes pendientes; `null` si no hay nada que moderar. */
+    moderacion?: { pendientes: number } | null;
 }
 
-export default function DashboardShellAdmin({ children, admin }: DashboardShellAdminProps) {
+export default function DashboardShellAdmin({ children, admin, moderacion = null }: DashboardShellAdminProps) {
     const [sidebarOpen, setSidebarOpen] = useState(false);
 
     return (
         <div className="min-h-screen bg-gray-50 flex font-sans">
             {/* Sidebar Desktop */}
             <div className="hidden lg:block">
-                <SidebarAdmin admin={admin} />
+                <SidebarAdmin admin={admin} moderacion={moderacion} />
             </div>
 
             {/* Overlay para móvil */}
@@ -34,7 +36,7 @@ export default function DashboardShellAdmin({ children, admin }: DashboardShellA
 
             {/* Sidebar Móvil */}
             <div className={`fixed inset-y-0 left-0 z-40 transform transition-transform duration-300 ease-in-out lg:hidden ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-                <SidebarAdmin admin={admin} onClose={() => setSidebarOpen(false)} />
+                <SidebarAdmin admin={admin} moderacion={moderacion} onClose={() => setSidebarOpen(false)} />
             </div>
 
             {/* Contenido Principal */}

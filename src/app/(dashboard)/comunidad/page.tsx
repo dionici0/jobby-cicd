@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Sparkles, Users } from "lucide-react";
 import { notFound } from "next/navigation";
 import { estaEncendido, metadatosSiEncendido } from "@/lib/interruptores";
+import EtiquetaBeta, { TEXTO_BETA } from "@/components/comunidad/EtiquetaBeta";
 
 export const generateMetadata = metadatosSiEncendido("comunidad", {
     title: "Comunidad Profesional | Joby UTCH",
@@ -27,6 +28,12 @@ export default async function ComunidadPage() {
     const empresa = usuario?.empresa;
     const esEmpresaAprobada = empresa?.estatus_verificacion === "APROBADA";
     const esEstudiante = !!usuario?.estudiante;
+    // Sin «Presencia Social» el servidor no deja publicar ni comentar (HZ-69): se avisa en lugar de un botón que falla
+    const presenciaActiva = usuario?.estudiante
+        ? (await prisma.perfilComunidad.findUnique({
+            where: { estudianteId: usuario.estudiante.id }, select: { presenciaSocialActiva: true },
+        }))?.presenciaSocialActiva ?? false
+        : false;
 
     if (empresa && esEmpresaAprobada) {
         vacantesDisponibles = await prisma.vacante.findMany({
@@ -47,6 +54,7 @@ export default async function ComunidadPage() {
                     <div className="inline-flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/60 px-2.5 py-1 rounded-full mb-2">
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>Comunidad Profesional Joby</span>
+                        <EtiquetaBeta />
                     </div>
                     <h1 className="text-2xl sm:text-3xl font-bold text-stone-900 dark:text-stone-100 tracking-tight">
                         Novedades y Oportunidades
@@ -54,6 +62,7 @@ export default async function ComunidadPage() {
                     <p className="text-sm text-stone-500 dark:text-stone-400 mt-1 max-w-xl">
                         Descubre actividades, proyectos y convocatorias compartidas por empresas verificadas y compañeros universitarios.
                     </p>
+                    <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">{TEXTO_BETA}</p>
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -74,7 +83,7 @@ export default async function ComunidadPage() {
                                 <span>Mi Carrera</span>
                             </Link>
 
-                            <CrearPublicacionEstudianteModal />
+                            {presenciaActiva && <CrearPublicacionEstudianteModal />}
                         </>
                     )}
 
@@ -85,6 +94,13 @@ export default async function ComunidadPage() {
                     )}
                 </div>
             </div>
+
+            {esEstudiante && !presenciaActiva && (
+                <p className="rounded-2xl border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+                    Para publicar y comentar, activa «Presencia Social en Joby» en{" "}
+                    <Link href="/configuracion" className="font-semibold underline underline-offset-2">Configuración</Link>.
+                </p>
+            )}
 
             {/* Muro Interactivo */}
             <MuroClient
