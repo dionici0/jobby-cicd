@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Star, ShieldCheck, ThumbsUp, MessageSquare, Plus, Sparkles } from "lucide-react";
 import ModalCrearTestimonio from "./ModalCrearTestimonio";
+import { formatearInstante } from "@/lib/fechasChetumal";
 
 interface Props {
     empresaId: number;
@@ -160,7 +161,7 @@ export default function SeccionTestimoniosEmpresa({
                                         <div className="flex flex-col items-end">
                                             {renderEstrellas((t.calidadAprendizaje + t.apoyoTutorEmpresarial + t.ambienteLaboral + t.cumplimientoApoyos) / 4)}
                                             <span className="text-[10px] text-stone-400 mt-0.5" suppressHydrationWarning>
-                                                {new Date(t.createdAt).toLocaleDateString("es-MX", { month: "short", year: "numeric" })}
+                                                {formatearInstante(t.createdAt, "mesAnio")}
                                             </span>
                                         </div>
                                     </div>

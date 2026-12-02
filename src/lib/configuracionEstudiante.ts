@@ -1,10 +1,14 @@
 // Lógica pura de la configuración del estudiante (cooldown del nombre y
 // validaciones), extraída de FormConfiguracion para poder testearla.
 
+import { formatearInstante } from "@/lib/fechasChetumal";
+
 /** Días de espera antes de poder volver a editar el nombre. */
 export const DIAS_COOLDOWN_NOMBRE = 30;
 /** Longitud mínima de una contraseña nueva. */
 export const MIN_LONGITUD_PASSWORD = 8;
+
+const MS_POR_DIA = 1000 * 60 * 60 * 24;
 
 type FechaLike = Date | string | null | undefined;
 
@@ -19,13 +23,9 @@ export function estaEnCooldownNombre(nombreModificadoAt: FechaLike): boolean {
 /** Fecha (formateada es-MX) en que termina el cooldown; "" si no aplica. */
 export function fechaFinCooldownNombre(nombreModificadoAt: FechaLike): string {
   if (!nombreModificadoAt) return "";
-  const releaseDate = new Date(nombreModificadoAt);
-  releaseDate.setDate(releaseDate.getDate() + DIAS_COOLDOWN_NOMBRE);
-  return releaseDate.toLocaleDateString("es-MX", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+  // Mismo plazo que `estaEnCooldownNombre` (30 días exactos), mostrado en hora de Chetumal.
+  const finMs = new Date(nombreModificadoAt).getTime() + DIAS_COOLDOWN_NOMBRE * MS_POR_DIA;
+  return formatearInstante(finMs, "larga");
 }
 
 type ErroresValidacion = { [key: string]: string };
@@ -35,11 +35,15 @@ export function validarDatosPersonales(datos: {
   nombre: string;
   apellidoPaterno: string;
   carreraId: number | null | undefined;
+  estatus?: "ACTIVO" | "EGRESADO";
+  periodo?: string;
 }): ErroresValidacion {
   const errores: ErroresValidacion = {};
   if (!datos.nombre.trim()) errores.nombre = "El nombre es requerido";
   if (!datos.apellidoPaterno.trim()) errores.apellidoPaterno = "El apellido paterno es requerido";
   if (!datos.carreraId) errores.carreraId = "Selecciona tu carrera";
+  // RN-CTA-21: un estudiante activo indica su cuatrimestre
+  if (datos.estatus === "ACTIVO" && !datos.periodo) errores.periodo_academico = "Selecciona en qué cuatrimestre estás";
   return errores;
 }
 

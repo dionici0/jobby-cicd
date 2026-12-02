@@ -1,43 +1,58 @@
-import { EstatusPostulacion, EstatusVacante } from "@prisma/client";
+import { EstadoCuenta, EstatusPostulacion, EstatusVacante, type Prisma } from "@prisma/client";
+import { corteFechaLimiteVigente, fechaLimiteVigente } from "@/lib/fechasChetumal";
+import { EMPRESA_VISIBLE } from "@/lib/cuentas/visibilidad";
 
 export type VacanteConEmpresaMin = {
     estatus: EstatusVacante
     fecha_limite: Date | null
-    empresa?: { estatus_verificacion?: string } | null
+    empresa?: {
+        estatus_verificacion?: string
+        // Admite un `usuario` leído sin `estadoCuenta` (entonces no se decide por la cuenta).
+        usuario?: { estadoCuenta?: EstadoCuenta | string; [campo: string]: unknown } | null
+    } | null
 }
 
-/** Inicio del día local en el servidor (para comparar fechas de cierre). */
-export function inicioDeHoyLocal(): Date {
-    const hoy = new Date()
-    hoy.setHours(0, 0, 0, 0)
-    return hoy
+/**
+ * RN-VAC-04 en una consulta: la vacante no tiene fecha límite o recibe postulaciones hasta las
+ * 23:59:59 de su fecha, hora de Chetumal. Va dentro de `AND` para no chocar con otro `OR`.
+ */
+export function filtroFechaLimiteVigente(ahora: Date = new Date()): Prisma.VacanteWhereInput {
+    return { OR: [{ fecha_limite: null }, { fecha_limite: { gte: corteFechaLimiteVigente(ahora) } }] }
 }
 
-export function fechaLimiteVigente(fecha_limite: Date | null | undefined): boolean {
-    if (fecha_limite == null) return true
-    const limite = new Date(fecha_limite)
-    limite.setHours(0, 0, 0, 0)
-    return limite.getTime() >= inicioDeHoyLocal().getTime()
+/**
+ * RN-VAC-04 + RN-GEN-05 en una consulta: vacante ABIERTA, vigente y de una empresa que se puede mostrar
+ * (aprobada y con la cuenta activa). Va como un elemento más de un `AND` o como el `where` completo.
+ */
+export function filtroVacanteVisibleParaEstudiantes(ahora: Date = new Date()): Prisma.VacanteWhereInput {
+    return {
+        estatus: EstatusVacante.ABIERTA,
+        empresa: EMPRESA_VISIBLE,
+        AND: [filtroFechaLimiteVigente(ahora)],
+    }
 }
 
-export function esVisibleParaEstudiantes(v: VacanteConEmpresaMin): boolean {
+export function esVisibleParaEstudiantes(v: VacanteConEmpresaMin, ahora: Date = new Date()): boolean {
     if (v.estatus !== EstatusVacante.ABIERTA) return false
     if (v.empresa?.estatus_verificacion && v.empresa.estatus_verificacion !== "APROBADA") {
         return false
     }
-    return fechaLimiteVigente(v.fecha_limite)
+    // RN-GEN-05: la vacante de una empresa con la cuenta no activa no se muestra (si se leyó el estado).
+    const estadoCuenta = v.empresa?.usuario?.estadoCuenta
+    if (estadoCuenta && estadoCuenta !== EstadoCuenta.ACTIVA) return false
+    return fechaLimiteVigente(v.fecha_limite, ahora)
 }
 
-export function esEditableCompleta(v: {
-    estatus: EstatusVacante
-    fecha_limite: Date | null
-}): boolean {
+export function esEditableCompleta(
+    v: { estatus: EstatusVacante; fecha_limite: Date | null },
+    ahora: Date = new Date(),
+): boolean {
     if (v.estatus === EstatusVacante.VENCIDA || v.estatus === EstatusVacante.CERRADA) {
         return false
     }
     return (
         (v.estatus === EstatusVacante.ABIERTA || v.estatus === EstatusVacante.PAUSADA) &&
-        fechaLimiteVigente(v.fecha_limite)
+        fechaLimiteVigente(v.fecha_limite, ahora)
     )
 }
 

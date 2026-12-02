@@ -35,10 +35,10 @@ enum ResultadoRevisionConstanciaEmpresa {
   CORRECCION_REQUERIDA
 }
 
+// RN-CTA-21 (DEC-013): el estudiante es Activo (con cuatrimestre) o Egresado; "Inactivo" se quitó.
 enum EstatusAcademico {
   ACTIVO
   EGRESADO
-  INACTIVO
 }
 
 // 1. Enum para la movilidad (Lo usamos en el perfil del estudiante)
@@ -83,6 +83,16 @@ enum RolUsuario {
   ADMIN
 }
 
+// DEC-014: cada cuenta está en un solo estado. PENDIENTE: no ha verificado su correo. BAJA_SOLICITADA: el
+// estudiante se dio de baja y tiene 15 días para revertirla (RN-CTA-19). DESACTIVADA: la escuela la
+// desactivó (RN-CTA-11).
+enum EstadoCuenta {
+  PENDIENTE
+  ACTIVA
+  BAJA_SOLICITADA
+  DESACTIVADA
+}
+
 // -----------------------------------------------------------------------------
 // TABLAS CATÁLOGO (Opciones dinámicas para la UI)
 // -----------------------------------------------------------------------------
@@ -111,14 +121,26 @@ model User {
   correo        String     @unique
   password_hash String
   rol           RolUsuario @default(ESTUDIANTE)
-  activo        Boolean    @default(true) // Soft delete (No borramos, desactivamos)
+
+  // --- ESTADO DE LA CUENTA (DEC-014) ---
+  // verifiedAt, deletedAt y scheduledDeletionAt quedan como fechas; el estado se lee solo de aquí.
+  estadoCuenta       EstadoCuenta @default(PENDIENTE)
+  estadoCuentaAt     DateTime     @default(now())
+  // Motivo y admin del último cambio que hizo la escuela (desactivar o reactivar). Solo lo ven los admins.
+  estadoCuentaMotivo String?
+  estadoCuentaPorId  Int?
+  // RN-CTA-10/RN-CTA-17: sube al desactivar la cuenta o cambiar la contraseña; una sesión firmada con otra
+  // versión deja de servir.
+  sesionVersion      Int          @default(0)
 
   // --- CAMPOS NUEVOS PARA VERIFICACIÓN OTP ---
-  verifiedAt        DateTime?
-  otpCode           String?
-  otpExpiresAt      DateTime?
-  ultimo_reenvio_at DateTime?
-  intentos_reenvio  Int       @default(0)
+  verifiedAt            DateTime?
+  otpCode               String?
+  otpExpiresAt          DateTime?
+  ultimo_reenvio_at     DateTime?
+  intentos_reenvio      Int       @default(0)
+  // Intentos con el código actual; al quinto fallo deja de servir y cada código nuevo vuelve a 0 (RN-CTA-04)
+  intentos_otp_fallidos Int       @default(0)
 
   // --- CAMPOS PARA SUSPENSIÓN Y ELIMINACIÓN ---
   deletedAt           DateTime?
@@ -136,11 +158,13 @@ model User {
   empresa    Empresa?
   admin      Admin?
 
-  subscription    Subscription?
-  aiUsageLogs     AIUsageLog[]
-  deviceLinkCodes DeviceLinkCode[]
-  notificaciones  Notificacion[]
-  bandejaEstado   BandejaEstado?
+  subscription          Subscription?
+  aiUsageLogs           AIUsageLog[]
+  deviceLinkCodes       DeviceLinkCode[]
+  notificaciones        Notificacion[]
+  bandejaEstado         BandejaEstado?
+  // RN-EMP-16: cambio de correo que pidió la empresa y aún no confirma
+  cambioCorreoPendiente CambioCorreoPendiente?
 
   // Comunidad y Moderación (Fase 1)
   publicacionesCreadas Publicacion[] @relation("UsuarioActorPublicacion")
@@ -157,6 +181,8 @@ model User {
 
   // Evolución (Fase 5)
   publicacionesGrupoCarrera PublicacionGrupoCarrera[] @relation("UsuarioPublicacionesGrupo")
+
+  @@index([estadoCuenta])
 }
 
 model Estudiante {
@@ -175,6 +201,8 @@ model Estudiante {
   foto_perfil_url String?
   estado          String?                   @default("Quintana Roo")
   municipio       String?                   @default("Othón P. Blanco")
+  // RN-POS-15 (DEC-037, KAN-41): opcional; la empresa lo ve solo si selecciona al estudiante
+  telefono        String?                   @db.VarChar(25)
   tipos_contrato  TipoContrato[]
   // Logística
   reubicacion     DisponibilidadReubicacion @default(NO_DISPONIBLE)
@@ -188,14 +216,18 @@ model Estudiante {
   habilidades           String[] // ["React", "Excel", "Distintivo H"]
   idiomas               String[] // ["Inglés - B2", "Francés - A1"]
   enlaces               Json? // { "linkedin": "...", "github": "..." }
-  cv_url                String?
+  // RN-POS-05 (DEC-042, KAN-42): el CV del perfil es un archivo de `ArchivoCV`, guardado una sola vez
+  cvArchivoId           Int?      @unique
   perfil_completado_at  DateTime? // Hito: llegó al 100% al menos una vez (no se revierte)
   perfil_publico        Boolean   @default(false)
-  compartir_experiencia Boolean   @default(true)
-  compartir_proyectos   Boolean   @default(true)
-  compartir_habilidades Boolean   @default(true)
-  compartir_idiomas     Boolean   @default(true)
-  compartir_educacion   Boolean   @default(true)
+  // RN-GEN-03 (DEC-093): cada sección del perfil público viene apagada; el estudiante activa las que quiera mostrar
+  compartir_experiencia Boolean   @default(false)
+  compartir_proyectos   Boolean   @default(false)
+  compartir_habilidades Boolean   @default(false)
+  compartir_idiomas     Boolean   @default(false)
+  compartir_educacion   Boolean   @default(false)
+  // RN-GEN-03 (DEC-059): el CV solo se abre desde el perfil público si el estudiante lo activa
+  compartir_cv          Boolean   @default(false)
 
   // Reglas de negocio de configuración
   cambio_carrera_usado Boolean   @default(false)
@@ -209,6 +241,8 @@ model Estudiante {
   proyectos       Proyecto[]
   educacion_extra EducacionExtra[] // Para TSU, Cursos y Certificados
 
+  cvArchivo               ArchivoCV?              @relation("CVPerfil", fields: [cvArchivoId], references: [id], onDelete: SetNull)
+  archivosCV              ArchivoCV[]             @relation("ArchivosCV")
   magicCVDraft            MagicCVDraft?
   postulaciones           Postulacion[]
   perfilComunidad         PerfilComunidad?
@@ -239,8 +273,9 @@ model Empresa {
   // Datos de Facturación / Verificación Legal (Lo que ve el Admin)
   razon_social String? // Ej: "Grupo Experiencias Xcaret S.A.P.I. de C.V."
   rfc          String? @unique
-  estado       String? @default("Quintana Roo")
-  municipio    String? @default("Othón P. Blanco")
+  // HZ-51 (KAN-36): sin valor por defecto; solo cuentan si la empresa los eligió
+  estado       String?
+  municipio    String?
 
   // Datos del Reclutador (Quién maneja la cuenta)
   nombre               String
@@ -255,8 +290,19 @@ model Empresa {
   fotos_empresa String[] // URLs de fotos del local/oficinas
 
   // Lógica de Negocio (Verificación)
-  estatus_verificacion EstatusEmpresa @default(SIN_ENVIAR)
-  motivo_rechazo       String?        @db.Text // Razón de rechazo por parte del Admin
+  estatus_verificacion      EstatusEmpresa  @default(SIN_ENVIAR)
+  motivo_rechazo            String?         @db.Text // Razón de rechazo por parte del Admin
+  // DEC-047 (KAN-36): la empresa ya fue aprobada alguna vez; permite suspenderla en correcciones
+  primeraAprobacionAt       DateTime?
+  // DEC-063 (KAN-36): estado desde el que se la suspendió; al levantar la suspensión vuelve a él
+  estatusAntesDeSuspension  EstatusEmpresa?
+  // RN-EMP-09 (KAN-37, DEC-026): desde cuándo está suspendida; a los 30 días de Chetumal se cierran sus postulaciones
+  suspendidaAt              DateTime?
+  // RN-ADM-10 (KAN-47, DEC-051): cuándo envió o reenvió su solicitud a revisión; editar la empresa no la cambia
+  solicitudEnviadaAt        DateTime?
+  // RN-NOT-03 (KAN-43, DEC-053): hasta qué instante ya contó el resumen diario de postulaciones nuevas. La tarea
+  // diaria lo cambia con SQL directo para no mover `updatedAt`
+  resumenPostulacionesHasta DateTime?
 
   // Relaciones
   usuario                   User                          @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
@@ -275,7 +321,7 @@ model Empresa {
 }
 
 /// Constancia fiscal privada: solo administración puede descargarla.
-/// El archivo se elimina al revisarlo; se conserva únicamente el resultado auditable.
+/// La que espera revisión se borra si no coincide; la que coincide pasa a ser la última validada (DEC-092).
 model DocumentoVerificacionEmpresa {
   id              Int                                @id @default(autoincrement())
   empresaId       Int                                @unique
@@ -284,6 +330,13 @@ model DocumentoVerificacionEmpresa {
   resultado       ResultadoRevisionConstanciaEmpresa @default(PENDIENTE)
   revisadaAt      DateTime?
   revisadaPorId   Int?
+
+  // DEC-092: la última constancia validada se conserva mientras exista la cuenta, aparte de la que espera revisión.
+  // Se reemplaza solo cuando se valida otra; su huella (SHA-256 del PDF) queda también en la bitácora.
+  validadaBase64     String?   @db.Text
+  validadaSubidaAt   DateTime?
+  validadaRevisadaAt DateTime?
+  validadaSha256     String?
 
   empresa     Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
   revisadaPor Admin?  @relation(fields: [revisadaPorId], references: [id], onDelete: SetNull)
@@ -307,6 +360,8 @@ model Admin {
   comunicaciones               HistorialComunicacion[] // Correos que este admin ha enviado
   eventosModeracion            ReporteEvento[]                @relation("AdminEventosModeracion")
   constanciasFiscalesRevisadas DocumentoVerificacionEmpresa[]
+  bitacora                     BitacoraAdmin[]
+  consultasAtendidas           ConsultaSoporte[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -369,7 +424,7 @@ enum EstatusPostulacion {
 
 model Postulacion {
   id           Int                @id @default(autoincrement())
-  estudianteId Int
+  estudianteId Int? // null cuando la cuenta del estudiante se borró (RN-CTA-12, DEC-009)
   vacanteId    Int
   estatus      EstatusPostulacion @default(ENVIADA)
 
@@ -380,8 +435,8 @@ model Postulacion {
   resueltaAt     DateTime?
   canceladaAt    DateTime?
 
-  // SNAPSHOTS (Inmutables)
-  cv_url_snapshot  String?
+  // SNAPSHOTS (Inmutables). RN-POS-05 (DEC-042, KAN-42): el CV con que se envió es una referencia, no una copia
+  cvArchivoId      Int?
   perfil_snapshot  Json? // { version: 2, identidad: {...}, bio: string, habilidades: string[], ... }
   vacante_snapshot Json? // Condiciones históricas de la vacante al postularse
 
@@ -391,8 +446,9 @@ model Postulacion {
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
 
-  estudiante              Estudiante              @relation(fields: [estudianteId], references: [id], onDelete: Cascade)
+  estudiante              Estudiante?             @relation(fields: [estudianteId], references: [id], onDelete: SetNull)
   vacante                 Vacante                 @relation(fields: [vacanteId], references: [id], onDelete: Cascade)
+  cvArchivo               ArchivoCV?              @relation(fields: [cvArchivoId], references: [id], onDelete: SetNull)
   eventos                 PostulacionEvento[]
   asignacionPlaza         AsignacionPlaza?
   solicitudesContacto     SolicitudContacto[]
@@ -402,6 +458,40 @@ model Postulacion {
   @@unique([estudianteId, vacanteId])
   @@index([vacanteId, estatus, createdAt])
   @@index([estudianteId, createdAt])
+  @@index([cvArchivoId])
+}
+
+/// RN-POS-05 (DEC-042, KAN-42): cada archivo de CV se guarda una sola vez. El perfil y las postulaciones lo
+/// referencian; el que ya nada usa se borra (PM, 2026-11-12). Se lee y se escribe solo en `src/lib/cv/archivoCV.ts`.
+model ArchivoCV {
+  id           Int      @id @default(autoincrement())
+  estudianteId Int
+  /// sha256 del contenido: el mismo PDF del mismo estudiante no se guarda dos veces
+  hash         String   @db.Char(64)
+  contenido    Bytes
+  tamano       Int
+  createdAt    DateTime @default(now())
+
+  estudiante    Estudiante    @relation("ArchivosCV", fields: [estudianteId], references: [id], onDelete: Cascade)
+  perfil        Estudiante?   @relation("CVPerfil")
+  postulaciones Postulacion[]
+
+  @@unique([estudianteId, hash])
+}
+
+/// DEC-050 (KAN-47): quién hizo un cambio de una postulación. SISTEMA, los automáticos (antes eran ADMIN sin id).
+enum ActorEvento {
+  ESTUDIANTE
+  EMPRESA
+  ADMIN
+  SISTEMA
+}
+
+/// HZ-67 (KAN-42): quién escribió el mensaje de un evento; la tarjeta del estudiante lo usa para la etiqueta.
+enum AutorMensaje {
+  EMPRESA
+  JOBY
+  ESTUDIANTE
 }
 
 model PostulacionEvento {
@@ -409,11 +499,14 @@ model PostulacionEvento {
   postulacionId   Int
   secuencia       Int                 @default(1)
   tipo            String // CREADA, EDITADA, CANCELADA, REACTIVADA, VISTA, EN_REVISION, ACEPTADA, RECHAZADA
-  actorRol        RolUsuario
+  // DEC-050 (KAN-47): SISTEMA en los cambios automáticos; actorId es el User.id de quien lo hizo, o null
+  actorRol        ActorEvento
   actorId         Int?
   estatusAnterior EstatusPostulacion?
   estatusNuevo    EstatusPostulacion
   mensajePublico  String?             @db.Text
+  // HZ-67: quién escribió `mensajePublico` (null si no hay mensaje)
+  autorMensaje    AutorMensaje?
   notaInterna     String?             @db.Text
   createdAt       DateTime            @default(now())
 
@@ -451,9 +544,35 @@ model Notificacion {
   @@index([usuarioId, tipo, createdAt(sort: Desc)])
 }
 
+// RN-NOT-10 (DEC-056, KAN-44): las opciones de «¿Cuál es tu perfil?» del Centro de ayuda
+enum PerfilConsulta {
+  ESTUDIANTE
+  EMPRESA
+  ADMINISTRATIVO
+  OTRO
+}
+
+// RN-NOT-10 (DEC-056, KAN-44): una consulta del Centro de ayuda, en la bandeja del panel admin. No se borra:
+// «Atendidas» es el archivo (PM, 2026-11-23); cuánto se conserva se decide con Vinculación.
+model ConsultaSoporte {
+  id                 Int            @id @default(autoincrement())
+  nombre             String
+  correo             String // en minúsculas; a él responde el admin
+  perfil             PerfilConsulta
+  mensaje            String         @db.Text
+  atendidaAt         DateTime?
+  atendidaPorAdminId Int?
+  atendidaPorNombre  String? // el nombre del admin en la fecha, como la bitácora (KAN-47)
+  createdAt          DateTime       @default(now())
+
+  atendidaPor Admin? @relation(fields: [atendidaPorAdminId], references: [id], onDelete: SetNull)
+
+  @@index([atendidaAt, createdAt])
+}
+
 model OutboxEvento {
   id                 Int       @id @default(autoincrement())
-  tipo               String // POSTULACION_DISPONIBLE, CAMBIO_ESTATUS
+  tipo               String // CAMBIO_ESTATUS, SOLICITUD_EMPRESA, CONSULTA_SOPORTE, RESUMEN_POSTULACIONES, …
   postulacionId      Int?
   destinatarioEmail  String
   destinatarioNombre String?
@@ -561,10 +680,35 @@ model EducacionExtra {
   estudiante Estudiante @relation(fields: [estudianteId], references: [id], onDelete: Cascade)
 }
 
+/// RN-ADM-07 (DEC-050): bitácora de las acciones de los admins. No se edita ni se borra, y se conserva
+/// aunque se borre la cuenta del afectado, sin sus datos personales. La estrena la corrección de la
+/// matrícula (RN-CTA-20, KAN-35); KAN-47 le agrega las demás acciones. No tiene pantalla propia (PM, 2026-11-22): las
+/// de una empresa se ven en su ficha. Qué id usa cada objetivoTipo y quién puede ser el actor: src/lib/cuentas/bitacora.ts.
+model BitacoraAdmin {
+  id           Int      @id @default(autoincrement())
+  actorTipo    String   @default("ADMIN") // ADMIN, SISTEMA o EMPRESA
+  adminId      Int? // el admin, si actorTipo es ADMIN; null si ese admin ya se borró
+  actorNombre  String? // KAN-47: el nombre del admin en la fecha de la acción
+  accion       String // p. ej. "ESTUDIANTE_MATRICULA_CORREGIDA"
+  objetivoTipo String // ESTUDIANTE (Estudiante.id), EMPRESA (Empresa.id), VACANTE (Vacante.id), CUENTA (User.id), ADMIN (Admin.id), REPORTE (Reporte.id)
+  objetivoId   Int
+  motivo       String?  @db.Text // lo escribe la escuela y se conserva: sin datos personales
+  antes        Json?
+  despues      Json?
+  createdAt    DateTime @default(now())
+
+  admin Admin? @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([objetivoTipo, objetivoId, createdAt])
+  @@index([adminId, createdAt])
+}
+
 model HistorialComunicacion {
-  id        Int @id @default(autoincrement())
-  empresaId Int
-  adminId   Int // Quién apretó el botón de enviar
+  id          Int     @id @default(autoincrement())
+  empresaId   Int
+  adminId     Int // Quién apretó el botón de enviar
+  // KAN-47: su nombre en la fecha del mensaje (el historial no muestra el de hoy)
+  adminNombre String?
 
   asunto  String
   mensaje String           @db.Text
@@ -601,6 +745,45 @@ model PasswordResetToken {
   tokenHash String   @unique
   expiresAt DateTime
   createdAt DateTime @default(now())
+}
+
+// -----------------------------------------------------------------------------
+// CAMBIO DE CORREO DE LA EMPRESA
+// -----------------------------------------------------------------------------
+// RN-EMP-16 (DEC-018): cambio de correo pedido por la empresa. Un renglón por cuenta: guarda la escalera de
+// reenvíos (RN-CTA-04, DEC-078) aunque se cancele o cambie el correo nuevo. Se borra al confirmar, o en la tarea
+// diaria cuando pasaron más de 48 horas del último envío.
+model CambioCorreoPendiente {
+  usuarioId        Int      @id
+  correoNuevo      String
+  // HMAC del código con una clave derivada de SESSION_SECRET; el código nunca se guarda
+  codigoHash       String
+  expiraAt         DateTime
+  intentosFallidos Int      @default(0)
+  reenvios         Int      @default(0)
+  ultimoEnvioAt    DateTime
+  createdAt        DateTime @default(now())
+
+  usuario User @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([ultimoEnvioAt])
+}
+
+// -----------------------------------------------------------------------------
+// LÍMITE DE INTENTOS (RN-CTA-18, HZ-45)
+// -----------------------------------------------------------------------------
+// Intentos fallidos guardados en la base, para que el límite valga en todas las instancias de Vercel.
+// La tarea diaria borra las filas vencidas (`src/lib/tareaDiaria/contadoresVencidos.ts`).
+model ContadorIntentos {
+  clave          String    @id // p. ej. "login:cuenta:<correo>" o "login:conexion:<correo>:<hmac de la IP>"
+  correo         String? // para quitar los bloqueos de una cuenta al restablecer su contraseña
+  intentos       Int
+  ventanaInicio  DateTime
+  bloqueadoHasta DateTime?
+  vence          DateTime
+
+  @@index([correo])
+  @@index([vence])
 }
 
 // -----------------------------------------------------------------------------
@@ -823,8 +1006,8 @@ model Bloqueo {
 /// Publicaciones de texto corporativo y vacantes de empresas
 model Publicacion {
   id                 Int  @id @default(autoincrement())
-  autorPerfilId      Int // PerfilComunidad (Empresa o Estudiante)
-  creadoPorUsuarioId Int // Usuario actor
+  autorPerfilId      Int? // PerfilComunidad (Empresa o Estudiante); null si la cuenta se borró
+  creadoPorUsuarioId Int? // Usuario actor; null si la cuenta se borró
   empresaId          Int? // Opcional: Empresa propietaria si es publicación corporativa
 
   contenido String               @db.Text
@@ -845,8 +1028,8 @@ model Publicacion {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  autorPerfil      PerfilComunidad        @relation("AutorPerfilPublicacion", fields: [autorPerfilId], references: [id], onDelete: Cascade)
-  creadoPorUsuario User                   @relation("UsuarioActorPublicacion", fields: [creadoPorUsuarioId], references: [id], onDelete: Restrict)
+  autorPerfil      PerfilComunidad?       @relation("AutorPerfilPublicacion", fields: [autorPerfilId], references: [id], onDelete: SetNull)
+  creadoPorUsuario User?                  @relation("UsuarioActorPublicacion", fields: [creadoPorUsuarioId], references: [id], onDelete: SetNull)
   empresa          Empresa?               @relation("EmpresaPublicaciones", fields: [empresaId], references: [id], onDelete: Cascade)
   vacante          Vacante?               @relation("VacantePublicacion", fields: [vacanteId], references: [id], onDelete: SetNull)
   experienciaId    Int?
@@ -860,6 +1043,7 @@ model Publicacion {
   @@index([activa, ocultaPorModeracion, audiencia, createdAt(sort: Desc)])
   @@index([autorPerfilId, audiencia, createdAt(sort: Desc)])
   @@index([empresaId, createdAt])
+  @@index([creadoPorUsuarioId])
 }
 
 /// Reacción a publicación expresada como estado deseado
@@ -913,8 +1097,8 @@ model Reporte {
   publicacionGrupoId Int?
 
   // Origen de la denuncia
-  denunciantePerfilId  Int
-  denuncianteUsuarioId Int
+  denunciantePerfilId  Int?
+  denuncianteUsuarioId Int?
 
   tipo               TipoReporte
   motivoExplicacion  String?     @db.Text
@@ -925,18 +1109,21 @@ model Reporte {
   updatedAt DateTime       @updatedAt
 
   publicacion        Publicacion?             @relation("ReportesPublicacion", fields: [publicacionId], references: [id], onDelete: Restrict)
-  perfilReportado    PerfilComunidad?         @relation("PerfilReportado", fields: [perfilReportadoId], references: [id], onDelete: Restrict)
+  perfilReportado    PerfilComunidad?         @relation("PerfilReportado", fields: [perfilReportadoId], references: [id], onDelete: SetNull)
   comentario         ComentarioPublicacion?   @relation("ReportesComentario", fields: [comentarioId], references: [id], onDelete: Restrict)
   testimonio         TestimonioEmpresa?       @relation("ReportesTestimonio", fields: [testimonioId], references: [id], onDelete: Restrict)
   publicacionGrupo   PublicacionGrupoCarrera? @relation("ReportesPublicacionGrupo", fields: [publicacionGrupoId], references: [id], onDelete: Restrict)
-  denunciantePerfil  PerfilComunidad          @relation("DenunciantePerfil", fields: [denunciantePerfilId], references: [id], onDelete: Restrict)
-  denuncianteUsuario User                     @relation("DenuncianteUsuario", fields: [denuncianteUsuarioId], references: [id], onDelete: Restrict)
+  denunciantePerfil  PerfilComunidad?         @relation("DenunciantePerfil", fields: [denunciantePerfilId], references: [id], onDelete: SetNull)
+  denuncianteUsuario User?                    @relation("DenuncianteUsuario", fields: [denuncianteUsuarioId], references: [id], onDelete: SetNull)
 
   evidencia ReporteEvidencia?
   eventos   ReporteEvento[]
 
   @@index([estatus, createdAt])
   @@index([tipoDestino, estatus])
+  @@index([denunciantePerfilId])
+  @@index([denuncianteUsuarioId])
+  @@index([perfilReportadoId])
 }
 
 /// Evidencia inmutable capturada en el servidor al momento del reporte
@@ -1009,8 +1196,8 @@ enum EstatusPermisoDocumento {
 /// Invitación explícita para iniciar una conversación con consentimiento previo
 model SolicitudContacto {
   id               Int                      @id @default(autoincrement())
-  emisorPerfilId   Int // Perfil de la Empresa
-  receptorPerfilId Int // Perfil del Estudiante
+  emisorPerfilId   Int? // Perfil de la Empresa
+  receptorPerfilId Int? // Perfil del Estudiante; null si su cuenta se borró
   contexto         TipoContextoConversacion
   postulacionId    Int?
   vacanteId        Int?
@@ -1021,10 +1208,10 @@ model SolicitudContacto {
   createdAt        DateTime                 @default(now())
   updatedAt        DateTime                 @updatedAt
 
-  emisorPerfil   PerfilComunidad @relation("SolicitudesContactoEnviadas", fields: [emisorPerfilId], references: [id], onDelete: Restrict)
-  receptorPerfil PerfilComunidad @relation("SolicitudesContactoRecibidas", fields: [receptorPerfilId], references: [id], onDelete: Restrict)
-  postulacion    Postulacion?    @relation(fields: [postulacionId], references: [id], onDelete: SetNull)
-  vacante        Vacante?        @relation(fields: [vacanteId], references: [id], onDelete: SetNull)
+  emisorPerfil   PerfilComunidad? @relation("SolicitudesContactoEnviadas", fields: [emisorPerfilId], references: [id], onDelete: SetNull)
+  receptorPerfil PerfilComunidad? @relation("SolicitudesContactoRecibidas", fields: [receptorPerfilId], references: [id], onDelete: SetNull)
+  postulacion    Postulacion?     @relation(fields: [postulacionId], references: [id], onDelete: SetNull)
+  vacante        Vacante?         @relation(fields: [vacanteId], references: [id], onDelete: SetNull)
   conversacion   Conversacion?
 
   @@index([receptorPerfilId, estatus, expiraAt])
@@ -1078,8 +1265,8 @@ model ParticipanteConversacion {
 model Mensaje {
   id                 Int      @id @default(autoincrement())
   conversacionId     Int
-  emisorPerfilId     Int
-  emisorUsuarioId    Int
+  emisorPerfilId     Int? // null si la cuenta del emisor se borró
+  emisorUsuarioId    Int?
   secuencia          Int
   claveIdempotencia  String
   cuerpo             String   @db.Text
@@ -1087,13 +1274,15 @@ model Mensaje {
   createdAt          DateTime @default(now())
 
   conversacion     Conversacion      @relation(fields: [conversacionId], references: [id], onDelete: Cascade)
-  emisorPerfil     PerfilComunidad   @relation("MensajesEnviadosPerfil", fields: [emisorPerfilId], references: [id], onDelete: Restrict)
-  emisorUsuario    User              @relation("MensajesEnviadosUsuario", fields: [emisorUsuarioId], references: [id], onDelete: Restrict)
+  emisorPerfil     PerfilComunidad?  @relation("MensajesEnviadosPerfil", fields: [emisorPerfilId], references: [id], onDelete: SetNull)
+  emisorUsuario    User?             @relation("MensajesEnviadosUsuario", fields: [emisorUsuarioId], references: [id], onDelete: SetNull)
   documentoPermiso PermisoDocumento? @relation(fields: [documentoPermisoId], references: [id], onDelete: SetNull)
 
   @@unique([conversacionId, secuencia])
   @@unique([conversacionId, claveIdempotencia])
   @@index([conversacionId, createdAt])
+  @@index([emisorUsuarioId])
+  @@index([emisorPerfilId])
 }
 
 /// Repositorio personal de documentos de un estudiante ("Mis Documentos")
@@ -1131,8 +1320,8 @@ model PermisoDocumento {
 
   documento    DocumentoEstudiante @relation(fields: [documentoId], references: [id], onDelete: Cascade)
   conversacion Conversacion        @relation(fields: [conversacionId], references: [id], onDelete: Cascade)
-  otorgadoPor  PerfilComunidad     @relation("PermisosDocumentoOtorgados", fields: [otorgadoPorPerfilId], references: [id], onDelete: Restrict)
-  beneficiario PerfilComunidad     @relation("PermisosDocumentoRecibidos", fields: [beneficiarioPerfilId], references: [id], onDelete: Restrict)
+  otorgadoPor  PerfilComunidad     @relation("PermisosDocumentoOtorgados", fields: [otorgadoPorPerfilId], references: [id], onDelete: Cascade)
+  beneficiario PerfilComunidad     @relation("PermisosDocumentoRecibidos", fields: [beneficiarioPerfilId], references: [id], onDelete: Cascade)
 
   mensajes Mensaje[]
 
@@ -1175,8 +1364,8 @@ model ComentarioPublicacion {
   publicacionId       Int
   parentId            Int?
   raizId              Int?
-  autorPerfilId       Int
-  autorUsuarioId      Int
+  autorPerfilId       Int? // null si la cuenta se borró
+  autorUsuarioId      Int?
   contenido           String   @db.Text
   activo              Boolean  @default(true)
   ocultoPorModeracion Boolean  @default(false)
@@ -1186,14 +1375,15 @@ model ComentarioPublicacion {
   publicacion  Publicacion             @relation(fields: [publicacionId], references: [id], onDelete: Cascade)
   parent       ComentarioPublicacion?  @relation("RespuestasComentario", fields: [parentId], references: [id], onDelete: Cascade)
   respuestas   ComentarioPublicacion[] @relation("RespuestasComentario")
-  autorPerfil  PerfilComunidad         @relation("PerfilComentarios", fields: [autorPerfilId], references: [id], onDelete: Cascade)
-  autorUsuario User                    @relation("UsuarioComentarios", fields: [autorUsuarioId], references: [id], onDelete: Restrict)
+  autorPerfil  PerfilComunidad?        @relation("PerfilComentarios", fields: [autorPerfilId], references: [id], onDelete: SetNull)
+  autorUsuario User?                   @relation("UsuarioComentarios", fields: [autorUsuarioId], references: [id], onDelete: SetNull)
   reportes     Reporte[]               @relation("ReportesComentario")
 
   @@index([publicacionId, activo, createdAt])
   @@index([publicacionId, parentId, createdAt])
   @@index([raizId, createdAt])
   @@index([autorPerfilId, createdAt])
+  @@index([autorUsuarioId])
 }
 
 // -----------------------------------------------------------------------------
@@ -1332,8 +1522,8 @@ model GrupoCarrera {
 model PublicacionGrupoCarrera {
   id                  Int                       @id @default(autoincrement())
   grupoId             Int
-  autorPerfilId       Int
-  autorUsuarioId      Int
+  autorPerfilId       Int? // null si la cuenta se borró
+  autorUsuarioId      Int?
   categoria           CategoriaPublicacionGrupo @default(GENERAL)
   contenido           String                    @db.Text
   activo              Boolean                   @default(true)
@@ -1341,13 +1531,14 @@ model PublicacionGrupoCarrera {
   createdAt           DateTime                  @default(now())
   updatedAt           DateTime                  @updatedAt
 
-  grupo        GrupoCarrera    @relation("GrupoPublicaciones", fields: [grupoId], references: [id], onDelete: Cascade)
-  autorPerfil  PerfilComunidad @relation("PerfilPublicacionesGrupo", fields: [autorPerfilId], references: [id], onDelete: Restrict)
-  autorUsuario User            @relation("UsuarioPublicacionesGrupo", fields: [autorUsuarioId], references: [id], onDelete: Restrict)
-  reportes     Reporte[]       @relation("ReportesPublicacionGrupo")
+  grupo        GrupoCarrera     @relation("GrupoPublicaciones", fields: [grupoId], references: [id], onDelete: Cascade)
+  autorPerfil  PerfilComunidad? @relation("PerfilPublicacionesGrupo", fields: [autorPerfilId], references: [id], onDelete: SetNull)
+  autorUsuario User?            @relation("UsuarioPublicacionesGrupo", fields: [autorUsuarioId], references: [id], onDelete: SetNull)
+  reportes     Reporte[]        @relation("ReportesPublicacionGrupo")
 
   @@index([grupoId, createdAt])
   @@index([autorPerfilId, createdAt])
+  @@index([autorUsuarioId])
 }
 
 enum Polaridad {

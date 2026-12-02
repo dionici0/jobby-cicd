@@ -4,6 +4,14 @@ import { prisma } from "@/lib/prisma";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { obtenerOCrearPerfilComunidad, existeBloqueoBilateral } from "@/actions/comunidad/helpers";
 import { revalidatePath } from "next/cache";
+import type { EstadoCuenta } from "@prisma/client";
+import {
+    AVISO_CUENTA_NO_DISPONIBLE, SELECT_VISIBILIDAD_ESTUDIANTE, USUARIO_NO_DISPONIBLE,
+    empresaVisible, estudianteVisible,
+} from "@/lib/cuentas/visibilidad";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
+
+// DEC-090: con las acreditaciones apagadas (RN-GEN-01), estas acciones se niegan sin tocar la base
 
 /**
  * El estudiante envía una solicitud de confirmación a una empresa registrada en Joby.
@@ -13,6 +21,7 @@ export async function solicitarConfirmacionEmpresaAction(input: {
     mensajeOpcional?: string;
     archivoEvidenciaUrl?: string;
 }) {
+    if (!estaEncendido("acreditaciones")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "Solo los estudiantes pueden solicitar confirmación de sus prácticas." };
@@ -20,7 +29,7 @@ export async function solicitarConfirmacionEmpresaAction(input: {
 
     const exp = await prisma.experienciaEstudiante.findUnique({
         where: { id: input.experienciaId },
-        include: { empresa: true }
+        include: { empresa: { include: { usuario: { select: { estadoCuenta: true } } } } }
     });
 
     if (!exp || exp.estudianteId !== usuario.estudiante.id) {
@@ -39,6 +48,11 @@ export async function solicitarConfirmacionEmpresaAction(input: {
             success: false,
             error: "La empresa aún no se encuentra aprobada institucionalmente para emitir confirmaciones."
         };
+    }
+
+    // RN-GEN-05: no se escribe a una empresa que ya no se muestra.
+    if (!empresaVisible(exp.empresa)) {
+        return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
     }
 
     // Verificar bloqueos entre estudiante y empresa
@@ -76,6 +90,7 @@ export async function responderConfirmacionEmpresaAction(input: {
     decision: "CONFIRMAR" | "SOLICITAR_CORRECCION" | "RECHAZAR";
     motivo?: string;
 }) {
+    if (!estaEncendido("acreditaciones")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.empresa || usuario.empresa.estatus_verificacion !== "APROBADA") {
         return { success: false, error: "Solo empresas aprobadas pueden emitir o responder confirmaciones." };
@@ -157,6 +172,7 @@ export async function validarExperienciaInstitucionalAction(input: {
     experienciaId: number;
     motivoResolucion?: string;
 }) {
+    if (!estaEncendido("acreditaciones")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado({ rolesPermitidos: ["ADMIN"], exigirVerificado: false });
     if (!usuario || !usuario.admin) {
         return { success: false, error: "Acceso denegado. Se requiere rol de administración o vinculación institucional." };
@@ -201,66 +217,19 @@ export async function validarExperienciaInstitucionalAction(input: {
 }
 
 /**
- * Consulta la lista de experiencias vinculadas a la empresa para su revisión y confirmación.
- * Sincroniza automáticamente cualquier postulación ACEPTADA que aún no tenga expediente de experiencia.
+ * Consulta la lista de experiencias vinculadas a la empresa para su revisión y confirmación. Solo lee:
+ * desde KAN-41 (DEC-065, HZ-61) ya no crea una experiencia por cada candidato seleccionado; la experiencia la
+ * crea el estudiante y pide la confirmación.
  */
 export async function obtenerSolicitudesValidacionEmpresaAction() {
+    if (!estaEncendido("acreditaciones")) return { pendientes: [], confirmadas: [], historial: [] };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.empresa || usuario.empresa.estatus_verificacion !== "APROBADA") {
         return { pendientes: [], confirmadas: [], historial: [] };
     }
 
-    // 1. Auto-sincronizar postulaciones ACEPTADAS de la empresa que aún no tengan ExperienciaEstudiante
-    const todasPostAceptadas = await prisma.postulacion.findMany({
-        where: {
-            estatus: "ACEPTADA",
-            vacante: { empresaId: usuario.empresa.id }
-        },
-        include: {
-            vacante: true,
-            estudiante: {
-                include: {
-                    usuario: { include: { estudiante: true, empresa: true, admin: true } }
-                }
-            }
-        }
-    });
-
-    const expsExistentesIds = await prisma.experienciaEstudiante.findMany({
-        where: {
-            empresaId: usuario.empresa.id,
-            postulacionId: { in: todasPostAceptadas.map(p => p.id) }
-        },
-        select: { postulacionId: true }
-    });
-    const setIdsConExp = new Set(expsExistentesIds.map(e => e.postulacionId));
-    const postulacionesSinExp = todasPostAceptadas.filter(p => !setIdsConExp.has(p.id));
-
-    for (const post of postulacionesSinExp) {
-        const perfilEst = await obtenerOCrearPerfilComunidad(post.estudiante.usuario);
-        if (perfilEst) {
-            await prisma.experienciaEstudiante.create({
-                data: {
-                    estudianteId: post.estudianteId,
-                    perfilId: perfilEst.perfil.id,
-                    empresaId: usuario.empresa.id,
-                    tipo: post.vacante.tipo_contrato === "ESTADIA" ? "ESTADIA_PRACTICAS" : "EMPLEO_FORMAL",
-                    puestoFuncion: post.vacante.titulo,
-                    fechaInicio: post.resueltaAt || post.createdAt,
-                    fechaFin: null,
-                    esActual: true,
-                    habilidades: post.vacante.habilidades_req || [],
-                    postulacionId: post.id,
-                    estatusConfirmacion: "SOLICITADA_EMPRESA",
-                    version: 1,
-                    compartidaEnMuro: false
-                }
-            });
-        }
-    }
-
-    // 2. Traer todas las experiencias de la empresa con sus datos enriquecidos
-    const todas = await prisma.experienciaEstudiante.findMany({
+    // Las experiencias vinculadas a la empresa, con sus datos enriquecidos
+    const experienciasLeidas = await prisma.experienciaEstudiante.findMany({
         where: { empresaId: usuario.empresa.id },
         include: {
             estudiante: {
@@ -271,11 +240,13 @@ export async function obtenerSolicitudesValidacionEmpresaAction() {
                     apellidoMaterno: true,
                     matricula: true,
                     foto_perfil_url: true,
-                    carrera: { select: { nombre: true } }
+                    carrera: { select: { nombre: true } },
+                    ...SELECT_VISIBILIDAD_ESTUDIANTE
                 }
             },
+            // Solo la vacante: la copia del perfil de la postulación no sale de aquí.
             postulacion: {
-                include: {
+                select: {
                     vacante: {
                         select: {
                             id: true,
@@ -294,18 +265,48 @@ export async function obtenerSolicitudesValidacionEmpresaAction() {
         orderBy: { updatedAt: "desc" }
     });
 
-    const pendientes = todas.filter(
+    const experiencias = experienciasLeidas.map(({ estudiante, ...experiencia }) => ({
+        ...experiencia,
+        // RN-GEN-05: de un estudiante que ya no se muestra tampoco se abre su evidencia
+        archivoEvidenciaUrl: estudianteVisible(estudiante) ? experiencia.archivoEvidenciaUrl : null,
+        estudiante: estudianteParaEmpresa(estudiante),
+    }));
+
+    const pendientes = experiencias.filter(
         e => e.estatusConfirmacion === "SOLICITADA_EMPRESA" ||
              e.estatusConfirmacion === "CORRECCION_SOLICITADA" ||
              (e.postulacionId !== null && e.estatusConfirmacion === "DECLARADA")
     );
-    const confirmadas = todas.filter(
+    const confirmadas = experiencias.filter(
         e => e.estatusConfirmacion === "CONFIRMADA_EMPRESA" || e.estatusConfirmacion === "CONFIRMADA_INSTITUCION"
     );
 
     return {
         pendientes,
         confirmadas,
-        historial: todas
+        historial: experiencias
+    };
+}
+
+interface EstudianteLeidoParaEmpresa {
+    id: number;
+    nombre: string;
+    apellidoPaterno: string;
+    apellidoMaterno: string | null;
+    matricula: string;
+    foto_perfil_url: string | null;
+    carrera: { nombre: string } | null;
+    usuario: { estadoCuenta: EstadoCuenta } | null;
+}
+
+/** RN-GEN-05: un estudiante que ya no se muestra queda como "Usuario no disponible", sin foto ni matrícula. */
+function estudianteParaEmpresa(estudiante: EstudianteLeidoParaEmpresa) {
+    if (estudianteVisible(estudiante)) {
+        const { id, nombre, apellidoPaterno, apellidoMaterno, matricula, foto_perfil_url, carrera } = estudiante;
+        return { id, nombre, apellidoPaterno, apellidoMaterno, matricula, foto_perfil_url, carrera };
+    }
+    return {
+        id: estudiante.id, nombre: USUARIO_NO_DISPONIBLE, apellidoPaterno: "", apellidoMaterno: null,
+        matricula: "", foto_perfil_url: null, carrera: null,
     };
 }

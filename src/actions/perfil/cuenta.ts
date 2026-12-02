@@ -1,29 +1,45 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import type { Prisma } from "@prisma/client";
+import { RolUsuario, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 import { sendEmail } from "@/lib/mail";
 import bcrypt from "bcryptjs";
 import { sincronizarHitoPerfilEstudiante } from "./_shared";
 import { ErrorProcesoSeleccion, ejecutarTransaccionSeleccion } from "@/lib/postulaciones/transaccion";
-import { bloquearCuentaCascada, bloquearCascadasCuenta, liberarPlazasPorSuspensionEstudiante, omitirOutboxCuenta } from "@/lib/postulaciones/cascadasCuenta";
+import { bloquearCuentaCascada, bloquearCascadasCuenta, omitirOutboxCuenta } from "@/lib/postulaciones/cascadasCuenta";
+import { formatearInstante } from "@/lib/fechasChetumal";
+import { cerrarProcesosEstudiante } from "@/lib/cuentas/desactivacion";
+import { correoBaja } from "@/lib/cuentas/baja";
+import { estatusAcademicoSchema } from "@/lib/registro/esquemas";
+import { MOTIVO_BAJA_ESTUDIANTE } from "@/lib/reglasPostulacion";
+import { claveContrasenaActual, revisarContrasenaConLimite } from "@/lib/auth/contrasenaActual";
 
+const AVISO_CONTRASENA_ACTUAL_INCORRECTA = "La contraseña actual es incorrecta";
+
+/**
+ * Configuración → «Datos Personales y Academia». La matrícula no se recibe: solo la escuela la corrige
+ * (RN-CTA-20, HZ-21). El estudiante actualiza su estatus y su cuatrimestre (RN-CTA-21).
+ */
 export async function actualizarConfiguracionEstudiante(data: {
     nombre: string;
     apellidoPaterno: string;
     apellidoMaterno?: string;
-    matricula: string;
     carreraId: number;
+    estatus_academico: "ACTIVO" | "EGRESADO";
+    periodo_academico?: number | null;
 }) {
     const session = await getSession();
     if (!session) return { error: "No autorizado" };
 
     if (!data.nombre.trim()) return { error: "El nombre es requerido" };
     if (!data.apellidoPaterno.trim()) return { error: "El apellido paterno es requerido" };
-    if (!/^\d{10}$/.test(data.matricula.trim())) {
-        return { error: "La matrícula debe tener exactamente 10 números" };
-    }
+    const estatus = estatusAcademicoSchema.safeParse({
+        estatus_academico: data.estatus_academico,
+        periodo_academico: data.periodo_academico == null ? undefined : String(data.periodo_academico),
+    });
+    if (!estatus.success) return { error: estatus.error.issues[0]?.message ?? "Estatus académico inválido" };
+    const esActivo = estatus.data.estatus_academico === "ACTIVO";
 
     try {
         const usuario = await prisma.user.findUnique({
@@ -36,20 +52,6 @@ export async function actualizarConfiguracionEstudiante(data: {
         }
 
         const estudiante = usuario.estudiante;
-
-        // Validar matrícula única
-        const estudianteExistente = await prisma.estudiante.findFirst({
-            where: {
-                matricula: data.matricula.trim(),
-                NOT: {
-                    usuarioId: session.userId
-                }
-            }
-        });
-
-        if (estudianteExistente) {
-            return { error: "Esta matrícula ya está registrada por otro estudiante" };
-        }
 
         // 1. Detección de cambios y validación de Cooldown del Nombre
         const nombreCambio =
@@ -85,6 +87,9 @@ export async function actualizarConfiguracionEstudiante(data: {
             apellidoPaterno: data.apellidoPaterno.trim(),
             apellidoMaterno: data.apellidoMaterno?.trim() || null,
             carrera: { connect: { id: data.carreraId } },
+            // RN-CTA-21: un egresado no tiene cuatrimestre; puede volver a Activo (PM, 2026-11-05)
+            estatus_academico: estatus.data.estatus_academico,
+            periodo_academico: esActivo ? Number(estatus.data.periodo_academico) : null,
         };
 
         if (nombreCambio) {
@@ -157,16 +162,18 @@ export async function actualizarPasswordEstudiante(data: {
 
         if (!usuario) return { error: "Usuario no encontrado" };
 
-        const passwordMatch = await bcrypt.compare(data.passwordActual, usuario.password_hash);
-        if (!passwordMatch) {
-            return { error: "La contraseña actual es incorrecta" };
-        }
+        // RN-CTA-18 (HZ-98): con el mismo límite de intentos que el login
+        const errorContrasena = await revisarContrasenaConLimite(
+            claveContrasenaActual(session.userId), usuario.password_hash, data.passwordActual, AVISO_CONTRASENA_ACTUAL_INCORRECTA,
+        );
+        if (errorContrasena) return { error: errorContrasena };
 
         const hashed = await bcrypt.hash(data.passwordNuevo, 10);
 
+        // RN-CTA-17: cambiar la contraseña cierra la sesión en todos los dispositivos, incluido este
         await prisma.user.update({
             where: { id: session.userId },
-            data: { password_hash: hashed }
+            data: { password_hash: hashed, sesionVersion: { increment: 1 } }
         });
 
         // Enviar correo de aviso de seguridad
@@ -203,10 +210,11 @@ export async function suspenderCuentaEstudiante(data: {
 
         if (!usuario) return { error: "Usuario no encontrado" };
 
-        const passwordMatch = await bcrypt.compare(data.passwordActual, usuario.password_hash);
-        if (!passwordMatch) {
-            return { error: "La contraseña actual es incorrecta" };
-        }
+        // RN-CTA-18 (HZ-98): con el mismo límite de intentos que el login
+        const errorContrasena = await revisarContrasenaConLimite(
+            claveContrasenaActual(session.userId), usuario.password_hash, data.passwordActual, AVISO_CONTRASENA_ACTUAL_INCORRECTA,
+        );
+        if (errorContrasena) return { error: errorContrasena };
 
         const estudianteId = usuario.estudiante?.id;
         if (!estudianteId) {
@@ -215,8 +223,9 @@ export async function suspenderCuentaEstudiante(data: {
 
         const fechaLimite = await ejecutarTransaccionSeleccion(async (tx) => {
             const actual = await bloquearCuentaCascada(tx, session.userId);
-            if (!actual || actual.rol !== "ESTUDIANTE" || !actual.activo || actual.deletedAt !== null ||
-                !actual.verifiedAt || actual.estudiante?.id !== estudianteId ||
+            // DEC-014: solo una cuenta activa solicita la baja
+            if (!actual || actual.rol !== "ESTUDIANTE" || actual.estadoCuenta !== "ACTIVA" ||
+                actual.estudiante?.id !== estudianteId ||
                 actual.password_hash !== usuario.password_hash ||
                 actual.updatedAt.getTime() !== usuario.updatedAt.getTime() ||
                 actual.estudiante?.updatedAt.getTime() !== usuario.estudiante?.updatedAt.getTime() ||
@@ -226,34 +235,35 @@ export async function suspenderCuentaEstudiante(data: {
             const ids = await bloquearCascadasCuenta(tx, session.userId);
             await omitirOutboxCuenta(tx, ids);
             const ahora = new Date();
-            // Antes de borrar: avisar a las empresas y reabrir vacantes cerradas por cupo cubierto.
-            await liberarPlazasPorSuspensionEstudiante(tx, estudianteId, ahora);
-            await tx.postulacion.deleteMany({ where: { estudianteId } });
+            // RN-CTA-12 (DEC-009): no se borra ninguna postulación. Las que estaban en proceso pasan a
+            // CANCELADA con el motivo de la baja; si estaba seleccionado, la empresa recibe un aviso en su
+            // campana, sin correo (RN-NOT-03). Desde KAN-41 no hay plazas que liberar (DEC-024).
+            await cerrarProcesosEstudiante(tx, {
+                estudianteId, motivo: MOTIVO_BAJA_ESTUDIANTE,
+                actor: { rol: RolUsuario.ESTUDIANTE, usuarioId: session.userId }, ahora,
+                avisoSeleccionPorCorreo: false,
+            });
             const limite = new Date(ahora.getTime() + 15 * 24 * 60 * 60 * 1000);
             const actualizado = await tx.user.updateMany({
                 where: {
-                    id: actual.id, rol: "ESTUDIANTE", activo: true, deletedAt: null,
-                    verifiedAt: actual.verifiedAt, password_hash: usuario.password_hash,
+                    id: actual.id, rol: "ESTUDIANTE", estadoCuenta: "ACTIVA",
+                    password_hash: usuario.password_hash,
                     updatedAt: usuario.updatedAt, scheduledDeletionAt: usuario.scheduledDeletionAt,
                 },
-                data: { deletedAt: ahora, scheduledDeletionAt: limite },
+                data: { deletedAt: ahora, scheduledDeletionAt: limite, estadoCuenta: "BAJA_SOLICITADA", estadoCuentaAt: ahora },
             });
             if (actualizado.count !== 1) throw new ErrorProcesoSeleccion("Tu cuenta cambió. Vuelve a intentarlo.");
             return limite;
         });
 
         // 3. Enviar correo de aviso
-        const fechaFormateada = fechaLimite.toLocaleDateString("es-MX", {
-            day: "numeric",
-            month: "long",
-            year: "numeric"
-        });
+        const fechaFormateada = formatearInstante(fechaLimite, "larga");
 
         await sendEmail({
             to: usuario.correo,
             subject: "Aviso: Proceso de eliminación de cuenta iniciado - Joby",
             title: "Proceso de eliminación iniciado",
-            message: `Hola,\n\nTe informamos que tu solicitud para suspender y eliminar tu cuenta ha sido procesada.\n\n* Tu perfil ya no es visible para las empresas.\n* Todas tus postulaciones activas han sido eliminadas.\n* Tienes hasta el ${fechaFormateada} para reactivar tu cuenta iniciando sesión y aceptando el aviso que aparecerá.\n\nSi no realizaste esta solicitud, inicia sesión inmediatamente para cancelar el proceso.`,
+            message: correoBaja(fechaFormateada),
             type: "WARNING"
         });
 

@@ -23,6 +23,8 @@ interface SelectorEstadoMunicipioProps {
     contentClassName?: string;
     /** Alineación del popover (Radix), por defecto "center". */
     align?: "start" | "center" | "end";
+    /** Bloquea los dos selectores (p. ej. condiciones fijas de una vacante con postulantes, RN-VAC-09). */
+    disabled?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ export default function SelectorEstadoMunicipio({
     className = "grid grid-cols-1 md:grid-cols-2 gap-4",
     contentClassName,
     align = "center",
+    disabled = false,
 }: SelectorEstadoMunicipioProps) {
     const [openEstado, setOpenEstado] = React.useState(false);
     const [openMunicipio, setOpenMunicipio] = React.useState(false);
@@ -53,7 +56,7 @@ export default function SelectorEstadoMunicipio({
                 <label className="text-sm font-medium text-gray-700">Estado *</label>
                 <Popover open={openEstado} onOpenChange={setOpenEstado}>
                     <PopoverTrigger asChild>
-                        <Button type="button" variant="outline" role="combobox" aria-expanded={openEstado} className={cn("w-full justify-between bg-white font-normal", !estado && "text-muted-foreground", errorEstado && "border-red-500")}>
+                        <Button type="button" variant="outline" role="combobox" aria-expanded={openEstado} disabled={disabled} className={cn("w-full justify-between bg-white font-normal", !estado && "text-muted-foreground", disabled && "bg-gray-100", errorEstado && "border-red-500")}>
                             {estado || "Buscar estado..."} <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                         </Button>
                     </PopoverTrigger>
@@ -71,7 +74,7 @@ export default function SelectorEstadoMunicipio({
                 <label className="text-sm font-medium text-gray-700">Municipio *</label>
                 <Popover open={openMunicipio} onOpenChange={setOpenMunicipio}>
                     <PopoverTrigger asChild>
-                        <Button type="button" variant="outline" role="combobox" aria-expanded={openMunicipio} disabled={!estado} className={cn("w-full justify-between bg-white font-normal", !municipio && "text-muted-foreground", !estado && "bg-gray-100", errorMunicipio && "border-red-500")}>
+                        <Button type="button" variant="outline" role="combobox" aria-expanded={openMunicipio} disabled={disabled || !estado} className={cn("w-full justify-between bg-white font-normal", !municipio && "text-muted-foreground", (disabled || !estado) && "bg-gray-100", errorMunicipio && "border-red-500")}>
                             {municipio || (estado ? "Buscar municipio..." : "Primero elige un estado")} <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                         </Button>
                     </PopoverTrigger>

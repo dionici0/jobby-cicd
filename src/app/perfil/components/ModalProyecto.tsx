@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { X, FolderGit2 } from "lucide-react";
 import { agregarProyecto, editarProyecto } from "@/actions/perfil";
 import { JobyButton } from "@/components/joby";
+import { compararFechas, esFechaCalendario, fechaGuardadaComoCalendario, hoyEnChetumal } from "@/lib/fechasChetumal";
 
 interface ProyectoInicial {
     id: number;
@@ -26,12 +27,8 @@ export default function ModalProyecto({
     const [isPending, startTransition] = useTransition();
 
     const formatFecha = (fecha: Date | null | undefined) =>
-        fecha ? new Date(fecha).toISOString().split("T")[0] : "";
-    const hoyStr = new Date(
-        new Date().getTime() - new Date().getTimezoneOffset() * 60000
-    )
-        .toISOString()
-        .split("T")[0];
+        fecha ? fechaGuardadaComoCalendario(fecha) : "";
+    const hoyStr = hoyEnChetumal();
 
     const [nombre, setNombre] = useState(proyectoInicial?.nombre || "");
     const [url, setUrl] = useState(proyectoInicial?.url_enlace || "");
@@ -75,20 +72,18 @@ export default function ModalProyecto({
         if (puntos.length === 0)
             return toast.error("Agrega al menos un punto clave");
 
-        const inicio = new Date(fechaInicio + "T12:00:00Z");
-        const hoy = new Date();
-        hoy.setHours(23, 59, 59, 999);
-
-        if (inicio > hoy)
+        // Fechas de calendario "AAAA-MM-DD" contra hoy en Chetumal (RN-GEN-04).
+        if (!esFechaCalendario(fechaInicio) || (!enCurso && fechaFin && !esFechaCalendario(fechaFin)))
+            return toast.error("Selecciona una fecha válida");
+        if (compararFechas(fechaInicio, hoyStr) > 0)
             return toast.error("La fecha de inicio no puede ser en el futuro");
 
         if (!enCurso && fechaFin) {
-            const fin = new Date(fechaFin + "T12:00:00Z");
-            if (fin < inicio)
+            if (compararFechas(fechaFin, fechaInicio) < 0)
                 return toast.error(
                     "La fecha de fin no puede ser anterior al inicio"
                 );
-            if (fin > hoy)
+            if (compararFechas(fechaFin, hoyStr) > 0)
                 return toast.error(
                     "Si el proyecto termina en el futuro, marca 'En desarrollo'"
                 );

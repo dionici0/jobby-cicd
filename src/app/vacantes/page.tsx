@@ -1,90 +1,32 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { Search, MapPin, Briefcase, Building2, Clock, ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { encodeId } from "@/lib/hash";
-import { ModalidadTrabajo, TipoContrato } from "@prisma/client";
-import type { Prisma } from "@prisma/client";
-
-interface SearchParams {
-    q?: string;
-    modalidad?: string;
-    tipo_contrato?: string;
-    page?: string;
-}
+import { CONTRATOS_CATALOGO, MODALIDADES_CATALOGO, consultaCatalogo, filtroCatalogoVacantes, leerFiltrosCatalogo, type ParametrosCatalogo } from "@/lib/vacantes/catalogo";
+import { formatearFechaGuardada, formatearInstante } from "@/lib/fechasChetumal";
+import { etiquetaContrato, etiquetaModalidad } from "@/lib/etiquetasVacante";
+import { urlImagenEmpresa } from "@/lib/imagenes/imagenesEmpresa";
 
 const PAGE_SIZE = 12;
 
-const MODALIDADES = new Set<ModalidadTrabajo>(["PRESENCIAL", "HIBRIDO", "REMOTO"]);
-const CONTRATOS = new Set<TipoContrato>(["ESTADIA", "MEDIO_TIEMPO", "TIEMPO_COMPLETO"]);
+// RN-VAC-03 (DEC-036): el catálogo se ve sin cuenta, pero pide a los buscadores no indexarlo
+export const metadata: Metadata = { robots: { index: false } };
 
-const formatModalidad = (valor: ModalidadTrabajo): string => {
-    switch (valor) {
-        case "PRESENCIAL":
-            return "Presencial";
-        case "HIBRIDO":
-            return "Híbrido";
-        case "REMOTO":
-            return "Remoto";
-        default:
-            return valor;
-    }
-};
-
-const formatContrato = (valor: TipoContrato): string => {
-    switch (valor) {
-        case "ESTADIA":
-            return "Estadía";
-        case "MEDIO_TIEMPO":
-            return "Medio tiempo";
-        case "TIEMPO_COMPLETO":
-            return "Tiempo completo";
-        default:
-            return valor;
-    }
-};
-
-const formatFecha = (fecha: Date): string =>
-    fecha.toLocaleDateString("es-MX", { day: "2-digit", month: "short", year: "numeric" });
+/** La fecha límite es de calendario (guardada a medianoche UTC): se muestra con su fecha guardada (RN-GEN-04). */
+const formatFecha = (fecha: Date): string => formatearFechaGuardada(fecha, "corta");
 
 export const dynamic = "force-dynamic";
 
 export default async function VacantesPublicasPage({
     searchParams,
 }: {
-    searchParams: Promise<SearchParams>;
+    searchParams: Promise<ParametrosCatalogo>;
 }) {
-    const params = await searchParams;
-    const q = (params.q ?? "").trim();
-    const modalidad = params.modalidad && MODALIDADES.has(params.modalidad as ModalidadTrabajo)
-        ? (params.modalidad as ModalidadTrabajo)
-        : undefined;
-    const tipoContrato =
-        params.tipo_contrato && CONTRATOS.has(params.tipo_contrato as TipoContrato)
-            ? (params.tipo_contrato as TipoContrato)
-            : undefined;
-    const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
-
-    const conditions: Prisma.VacanteWhereInput[] = [
-        { estatus: "ABIERTA" },
-        { empresa: { estatus_verificacion: "APROBADA" } },
-        {
-            OR: [{ fecha_limite: null }, { fecha_limite: { gte: new Date() } }],
-        },
-    ];
-
-    if (q) {
-        conditions.push({
-            OR: [
-                { titulo: { contains: q, mode: "insensitive" } },
-                { descripcion: { contains: q, mode: "insensitive" } },
-                { empresa: { nombre_comercial: { contains: q, mode: "insensitive" } } },
-            ],
-        });
-    }
-    if (modalidad) conditions.push({ modalidad });
-    if (tipoContrato) conditions.push({ tipo_contrato: tipoContrato });
-
-    const where: Prisma.VacanteWhereInput = { AND: conditions };
+    const filtros = leerFiltrosCatalogo(await searchParams);
+    const { q, modalidad, tipoContrato, pagina: page } = filtros;
+    // RN-VAC-04 + RN-GEN-05: la misma visibilidad que el catálogo de la app (DEC-095)
+    const where = filtroCatalogoVacantes(filtros);
 
     const [total, vacantes] = await Promise.all([
         prisma.vacante.count({ where }),
@@ -118,16 +60,7 @@ export default async function VacantesPublicasPage({
 
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-    const buildHref = (overrides: Partial<SearchParams>) => {
-        const merged: Record<string, string> = {};
-        if (q) merged.q = q;
-        if (modalidad) merged.modalidad = modalidad;
-        if (tipoContrato) merged.tipo_contrato = tipoContrato;
-        if (overrides.page) merged.page = overrides.page;
-        Object.assign(merged, overrides);
-        const qs = new URLSearchParams(merged).toString();
-        return `/vacantes${qs ? `?${qs}` : ""}`;
-    };
+    const buildHref = (pagina: number) => `/vacantes${consultaCatalogo(filtros, pagina)}`;
 
     return (
         <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
@@ -168,8 +101,8 @@ export default async function VacantesPublicasPage({
                         className="sm:col-span-3 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm shadow-sm"
                     >
                         <option value="">Modalidad (todas)</option>
-                        {Array.from(MODALIDADES).map((opcion) => (
-                            <option key={opcion} value={opcion}>{formatModalidad(opcion)}</option>
+                        {MODALIDADES_CATALOGO.map((opcion) => (
+                            <option key={opcion} value={opcion}>{etiquetaModalidad(opcion)}</option>
                         ))}
                     </select>
                     <select
@@ -178,8 +111,8 @@ export default async function VacantesPublicasPage({
                         className="sm:col-span-3 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm shadow-sm"
                     >
                         <option value="">Contrato (todos)</option>
-                        {Array.from(CONTRATOS).map((opcion) => (
-                            <option key={opcion} value={opcion}>{formatContrato(opcion)}</option>
+                        {CONTRATOS_CATALOGO.map((opcion) => (
+                            <option key={opcion} value={opcion}>{etiquetaContrato(opcion)}</option>
                         ))}
                     </select>
                 </form>
@@ -195,6 +128,8 @@ export default async function VacantesPublicasPage({
                         const hashEmpresa = encodeId(vacante.empresa.id);
                         const hashVacante = encodeId(vacante.id);
                         const destino = `/perfil-publico-empresa/${hashEmpresa}?vacante=${hashVacante}`;
+                        // HZ-133: el logo va por su dirección, no dentro del HTML
+                        const logo = urlImagenEmpresa(vacante.empresa.id, "logo", vacante.empresa.logo_url);
                         return (
                             <article
                                 key={vacante.id}
@@ -202,9 +137,9 @@ export default async function VacantesPublicasPage({
                             >
                                 <header className="flex items-start gap-3">
                                     <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden shrink-0">
-                                        {vacante.empresa.logo_url ? (
+                                        {logo ? (
                                             <img
-                                                src={vacante.empresa.logo_url}
+                                                src={logo}
                                                 alt={vacante.empresa.nombre_comercial}
                                                 className="w-full h-full object-cover"
                                             />
@@ -227,11 +162,11 @@ export default async function VacantesPublicasPage({
                                 <dl className="flex flex-wrap gap-2 mt-4 text-xs font-semibold text-slate-500">
                                     <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-full">
                                         <Briefcase className="w-3 h-3" />
-                                        {formatContrato(vacante.tipo_contrato)}
+                                        {etiquetaContrato(vacante.tipo_contrato)}
                                     </span>
                                     <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-full">
                                         <MapPin className="w-3 h-3" />
-                                        {vacante.municipio || "Sin ubicación"} · {formatModalidad(vacante.modalidad)}
+                                        {vacante.municipio || "Sin ubicación"} · {etiquetaModalidad(vacante.modalidad)}
                                     </span>
                                     {vacante.fecha_limite && (
                                         <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-700 px-2 py-1 rounded-full">
@@ -242,7 +177,8 @@ export default async function VacantesPublicasPage({
                                 </dl>
                                 <footer className="mt-4 flex items-center justify-between">
                                     <span className="text-[10px] uppercase tracking-widest font-bold text-slate-400">
-                                        Publicada {formatFecha(vacante.createdAt)}
+                                        {/* HZ-118: la publicación es un instante: el día de Chetumal, no el de UTC */}
+                                        Publicada {formatearInstante(vacante.createdAt, "corta")}
                                     </span>
                                     <Link
                                         href={destino}
@@ -260,7 +196,7 @@ export default async function VacantesPublicasPage({
                 {totalPages > 1 && (
                     <nav className="mt-8 flex items-center justify-between text-sm font-semibold text-slate-500">
                         {page > 1 ? (
-                            <Link href={buildHref({ page: String(page - 1) })} className="hover:text-emerald-600">
+                            <Link href={buildHref(page - 1)} className="hover:text-emerald-600">
                                 ← Página anterior
                             </Link>
                         ) : (
@@ -270,7 +206,7 @@ export default async function VacantesPublicasPage({
                             Página {page} de {totalPages}
                         </span>
                         {page < totalPages ? (
-                            <Link href={buildHref({ page: String(page + 1) })} className="hover:text-emerald-600">
+                            <Link href={buildHref(page + 1)} className="hover:text-emerald-600">
                                 Página siguiente →
                             </Link>
                         ) : (

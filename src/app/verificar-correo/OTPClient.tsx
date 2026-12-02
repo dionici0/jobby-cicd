@@ -2,11 +2,14 @@
 
 import { useState, useRef, useEffect, KeyboardEvent, ClipboardEvent } from "react"
 import { useRouter } from "next/navigation"
-import { reenviarOTPAction, verificarOTPAction, establecerCookieRegistroPendienteAction, cancelarRegistroPendienteAction, prepararModificacionCorreoAction } from "@/actions/auth"
+import { reenviarOTPAction, verificarOTPAction, prepararModificacionCorreoAction } from "@/actions/auth"
 import { toast } from "sonner"
 import { ArrowLeft, Loader2, Mail } from "lucide-react"
 import Link from "next/link"
 import { useCountdown } from "@/hooks/useCountdown"
+import { CACHE_REGISTRO_EMPRESA, CACHE_REGISTRO_ESTUDIANTE } from "@/lib/registro/cacheRegistro"
+import { LOGIN_PARA_VERIFICAR, describirEspera } from "@/lib/registro/registroPendiente"
+import { esRutaInterna } from "@/lib/rutaInterna"
 
 interface OTPClientProps {
     email: string
@@ -31,22 +34,15 @@ export default function OTPClient({
     const { secondsLeft: cooldown, startCountdown } = useCountdown(initialCooldown)
     const inputRefs = useRef<(HTMLInputElement | null)[]>([])
 
-    // Sincronizar el temporizador con el tiempo restante real al montar o si este cambia
+    // Limpiar la URL: la cookie de acceso ya la puso el servidor (registro, login o botón del correo)
     useEffect(() => {
-        // 1. Establecer cookie registro_pendiente de forma segura en este navegador
-        const setPendingCookie = async () => {
-            await establecerCookieRegistroPendienteAction(email)
-        }
-        setPendingCookie()
-
-        // 2. Limpiar la URL eliminando los parámetros de búsqueda de forma limpia y transparente
         if (typeof window !== "undefined") {
             const url = new URL(window.location.href)
-            if (url.searchParams.has("email") || url.searchParams.has("redirect") || url.searchParams.has("status")) {
+            if (url.search) {
                 window.history.replaceState({}, "", url.pathname)
             }
         }
-    }, [email])
+    }, [])
 
     // Alerta si el código ya había sido enviado previamente y no ha expirado
     useEffect(() => {
@@ -104,25 +100,13 @@ export default function OTPClient({
 
     const handleCancel = async () => {
         setIsVerifying(true)
-        const res = await prepararModificacionCorreoAction(email)
+        const res = await prepararModificacionCorreoAction()
         if (res.error) {
             toast.error(res.error)
             setIsVerifying(false)
         } else {
-            // Guardar el correo actual como correoAnterior en el cache de sesión
-            if (typeof window !== "undefined") {
-                const cacheKey = res.rol === "EMPRESA" ? "registro_empresa_cache" : "registro_estudiante_cache"
-                const cacheRaw = sessionStorage.getItem(cacheKey)
-                if (cacheRaw) {
-                    try {
-                        const cache = JSON.parse(cacheRaw)
-                        cache.correoAnterior = email
-                        sessionStorage.setItem(cacheKey, JSON.stringify(cache))
-                    } catch (e) {
-                        console.error(e)
-                    }
-                }
-            }
+            // "Modificar correo" no borra el registro anterior (RN-CTA-06): el formulario se llena con
+            // el borrador guardado, sin la contraseña (HZ-20)
             const target = res.rol === "EMPRESA" ? "/registro?tipo=empresa" : "/registro?tipo=estudiante"
             router.push(target)
         }
@@ -137,51 +121,57 @@ export default function OTPClient({
         setIsVerifying(true)
         const idCarga = toast.loading("Verificando código...")
         
-        const res = await verificarOTPAction(email, fullCode)
+        const res = await verificarOTPAction(fullCode)
         if (res.error) {
             toast.error(res.error, { id: idCarga })
             setIsVerifying(false)
-            // Limpiar inputs si el codigo es incorrecto para reintentar rapido
-            if (res.error === "El código es incorrecto.") {
+            if ("sinAcceso" in res && res.sinAcceso) {
+                router.push(LOGIN_PARA_VERIFICAR)
+                return
+            }
+            // Limpiar inputs para reintentar rápido, o para escribir el código nuevo (RN-CTA-04)
+            if (("incorrecto" in res && res.incorrecto) || ("agotado" in res && res.agotado)) {
                  setOtp(Array(6).fill(""))
                  inputRefs.current[0]?.focus()
             }
         } else {
             toast.success("¡Cuenta verificada exitosamente!", { id: idCarga })
             if (typeof window !== "undefined") {
-                sessionStorage.removeItem("registro_estudiante_cache")
-                sessionStorage.removeItem("registro_empresa_cache")
+                sessionStorage.removeItem(CACHE_REGISTRO_ESTUDIANTE)
+                sessionStorage.removeItem(CACHE_REGISTRO_EMPRESA)
             }
-            // Redirigimos al inicio según el rol o al redirect url
-            if (redirect) {
+            // RN-CTA-16: el destino que decide el servidor (la vacante guardada o completar el perfil) va primero.
+            // RN-CTA-09: el redirect solo si es una ruta interna; si no, el inicio del rol
+            const destinoServidor = "redirect" in res ? res.redirect : null
+            if (esRutaInterna(destinoServidor)) {
+                router.push(destinoServidor)
+            } else if (esRutaInterna(redirect)) {
                 router.push(redirect)
             } else {
-                const target = res.rol === "EMPRESA" ? "/empresa/inicio" : "/inicio"
+                const target = "rol" in res && res.rol === "EMPRESA" ? "/empresa/inicio" : "/inicio"
                 router.push(target)
             }
         }
     }
 
     const handleResendClick = async () => {
-        if (cooldown > 0 || isBlocked) return
+        if (cooldown > 0) return
         setIsResending(true)
         const idCarga = toast.loading("Generando nuevo código...")
         
-        const res = await reenviarOTPAction(email)
+        const res = await reenviarOTPAction()
         if (res.error) {
             toast.error(res.error, { id: idCarga })
             // Sincronizar el cooldown del cliente con el tiempo restante real devuelto por el servidor
-            if (res.error.includes("excedido") || res.error.includes("máximo")) {
-                setIsBlocked(true)
-            } else if (res.tiempo_restante) {
+            if ("sinAcceso" in res && res.sinAcceso) {
+                router.push(LOGIN_PARA_VERIFICAR)
+            } else if ("tiempo_restante" in res && res.tiempo_restante) {
+                // DEC-078: tras el cuarto reenvío la espera es de 24 horas, y después vuelve a empezar
+                setIsBlocked(Boolean("bloqueado" in res && res.bloqueado))
                 startCountdown(res.tiempo_restante)
-            } else {
-                const match = res.error.match(/espera (\d+) segundos/)
-                if (match) {
-                    startCountdown(parseInt(match[1]))
-                }
             }
         } else {
+            setIsBlocked(false)
             toast.success("Te hemos enviado un nuevo código al correo.", { id: idCarga })
             startCountdown(60) // Cooldown de 60 segundos
             setOtp(Array(6).fill(""))
@@ -253,16 +243,16 @@ export default function OTPClient({
                     ¿No recibiste el correo?{" "}
                     <button 
                         onClick={handleResendClick} 
-                        disabled={isResending || isVerifying || cooldown > 0 || isBlocked}
+                        disabled={isResending || isVerifying || cooldown > 0}
                         className="font-bold text-teal-600 hover:underline disabled:opacity-50 disabled:hover:no-underline"
                     >
-                        {isResending 
-                            ? "Enviando..." 
-                            : isBlocked 
-                                ? "Reenvíos bloqueados"
-                                : cooldown > 0 
-                                    ? `Reenviar en ${cooldown}s` 
-                                    : "Reenviar código"}
+                        {isResending
+                            ? "Enviando..."
+                            : cooldown > 0
+                                ? isBlocked
+                                    ? `Ya pediste varios códigos. Podrás pedir otro en ${describirEspera(cooldown)}`
+                                    : `Reenviar en ${describirEspera(cooldown)}`
+                                : "Reenviar código"}
                     </button>
                 </p>
             </div>

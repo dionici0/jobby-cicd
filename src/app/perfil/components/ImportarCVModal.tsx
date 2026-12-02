@@ -10,6 +10,8 @@ import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { useScrollLock } from "@/hooks/useScrollLock";
 import { JobyButton } from "@/components/joby";
+import { anioEnChetumal, hoyEnChetumal } from "@/lib/fechasChetumal";
+import { LIMITES_IMPORTAR, normalizarDatosCv } from "@/lib/ia/datosCv";
 
 interface Experiencia {
   empresa: string;
@@ -36,11 +38,36 @@ interface CVData {
 
 interface ImportarCVModalProps {
   onClose: () => void;
+  /** DEC-090: con las acreditaciones apagadas, el aviso no habla de experiencias acreditadas ni en revisión. */
+  acreditacionesDisponibles?: boolean;
 }
 
 type Step = "UPLOAD" | "PROCESSING" | "PREVIEW" | "SUCCESS";
 
-export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
+const NOMBRE_SECCION: Record<string, string> = {
+  biografia: "biografía",
+  habilidades: "habilidades",
+  idiomas: "idiomas",
+  experiencias: "experiencias",
+  educacion: "educación",
+};
+
+/** HZ-77 (KAN-48): qué se reemplaza al importar, dicho completo, en la carga y en la vista previa. */
+function AvisoReemplazo({ acreditacionesDisponibles }: { acreditacionesDisponibles: boolean }) {
+  return (
+    <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex gap-3 text-amber-800">
+      <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600" />
+      <div className="text-xs leading-relaxed">
+        <span className="font-bold">¡Atención!</span> Al confirmar se reemplazan tu biografía, habilidades, idiomas,
+        educación y las experiencias que declaraste por lo que revises aquí.{" "}
+        {acreditacionesDisponibles && "No se tocan las experiencias acreditadas, las que una empresa está revisando ni las ligadas a una vacante. "}
+        Si una sección queda vacía, se conserva lo que ya tienes.
+      </div>
+    </div>
+  );
+}
+
+export default function ImportarCVModal({ onClose, acreditacionesDisponibles = false }: ImportarCVModalProps) {
   useScrollLock();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -58,6 +85,34 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
   const [newHabilidad, setNewHabilidad] = useState("");
   const [newIdioma, setNewIdioma] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  // RN-GEN-02 (KAN-48): cuántos análisis quedan este mes, para no gastarlos sin saber
+  const [uso, setUso] = useState<{ restantes: number; mensaje: string } | null>(null);
+  // En la vista previa, cerrar o cargar otro archivo tira un análisis que ya contó: se confirma antes
+  const [descartar, setDescartar] = useState<"cerrar" | "atras" | null>(null);
+  const pedirCerrar = () => (step === "PREVIEW" ? setDescartar("cerrar") : onClose());
+  const confirmarDescarte = () => {
+    const accion = descartar;
+    setDescartar(null);
+    if (accion === "cerrar") onClose();
+    else setStep("UPLOAD");
+  };
+
+  const refrescarUso = async () => {
+    try {
+      const respuesta = await fetch("/api/cv-upload", { cache: "no-store" });
+      if (!respuesta.ok) return;
+      const datos = await respuesta.json();
+      if (typeof datos?.restantes === "number" && typeof datos?.mensaje === "string") {
+        setUso({ restantes: datos.restantes, mensaje: datos.mensaje });
+      }
+    } catch {
+      // Sin el dato, el servidor sigue aplicando el límite
+    }
+  };
+
+  useEffect(() => {
+    void refrescarUso();
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -112,54 +167,36 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
 
       clearInterval(intervalId);
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
+      void refrescarUso();
 
       if (!response.ok) {
-        if (result.error === "PAYWALL_LIMIT") {
-          toast.error(result.message || "Límite de créditos alcanzado", {
-            duration: 6000,
-          });
-          setStep("UPLOAD");
-          onClose();
-          return;
-        }
-        throw new Error(result.message || "Error procesando archivo");
+        throw new Error(result.message || result.error || "Error procesando archivo");
       }
 
-      // Estructurar el resultado inicial asegurando compatibilidad
-      const rawData = result.data as CVData;
+      // El servidor ya los acomodó a los límites del guardado; se vuelve a pasar por lo mismo por si acaso
+      const datos = normalizarDatosCv(result.data);
       const formattedData: CVData = {
-        resumen: rawData.resumen || "",
-        habilidades: Array.isArray(rawData.habilidades) ? rawData.habilidades : [],
-        idiomas: Array.isArray(rawData.idiomas) ? rawData.idiomas : [],
-        experiencias: (Array.isArray(rawData.experiencias) ? rawData.experiencias : []).map(exp => ({
-          empresa: exp.empresa || "",
-          puesto: exp.puesto || "",
-          logros: Array.isArray(exp.logros) ? exp.logros : [],
-          fechaInicio: exp.fechaInicio || "",
-          fechaFin: exp.fechaFin || "",
-          esActual: !exp.fechaFin
-        })),
-        educacion: (Array.isArray(rawData.educacion) ? rawData.educacion : []).map(edu => ({
-          titulo: edu.titulo || "",
-          institucion: edu.institucion || "",
-          año: edu.año ? Number(edu.año) : null
-        }))
+        ...datos,
+        experiencias: datos.experiencias.map(exp => ({ ...exp, esActual: !exp.fechaFin })),
       };
 
       setCvData(formattedData);
       setStep("PREVIEW");
       toast.success("Currículum analizado con éxito.");
     } catch (error: any) {
-      console.error(error);
-      toast.error(error.message || "Ocurrió un error al procesar el archivo.");
+      clearInterval(intervalId);
+      toast.error(error.message || "Ocurrió un error al procesar el archivo.", { duration: 6000 });
       setStep("UPLOAD");
     }
   };
 
+  const sinUsos = uso?.restantes === 0;
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) uploadFile(file);
+    e.target.value = "";
+    if (file && !sinUsos) uploadFile(file);
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -175,7 +212,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    if (!sinUsos && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       uploadFile(e.dataTransfer.files[0]);
     }
   };
@@ -188,6 +225,10 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
   // Habilidades tags
   const addHabilidad = () => {
     if (!newHabilidad.trim()) return;
+    if (cvData.habilidades.length >= LIMITES_IMPORTAR.habilidades) {
+      toast.warning(`Puedes guardar hasta ${LIMITES_IMPORTAR.habilidades} habilidades.`);
+      return;
+    }
     if (cvData.habilidades.includes(newHabilidad.trim())) {
       toast.warning("Esta habilidad ya existe.");
       return;
@@ -209,6 +250,10 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
   // Idiomas tags
   const addIdioma = () => {
     if (!newIdioma.trim()) return;
+    if (cvData.idiomas.length >= LIMITES_IMPORTAR.idiomas) {
+      toast.warning(`Puedes guardar hasta ${LIMITES_IMPORTAR.idiomas} idiomas.`);
+      return;
+    }
     if (cvData.idiomas.includes(newIdioma.trim())) {
       toast.warning("Este idioma ya existe.");
       return;
@@ -242,11 +287,15 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
   };
 
   const addExperienciaManual = () => {
+    if (cvData.experiencias.length >= LIMITES_IMPORTAR.experiencias) {
+      toast.warning(`Puedes guardar hasta ${LIMITES_IMPORTAR.experiencias} experiencias.`);
+      return;
+    }
     const nuevaExp: Experiencia = {
       empresa: "Nueva Empresa",
       puesto: "Nuevo Puesto",
       logros: [],
-      fechaInicio: new Date().toISOString().split("T")[0],
+      fechaInicio: hoyEnChetumal(),
       fechaFin: "",
       esActual: true
     };
@@ -275,6 +324,10 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
   };
 
   const addLogro = (expIndex: number) => {
+    if ((cvData.experiencias[expIndex]?.logros.length ?? 0) >= LIMITES_IMPORTAR.logros) {
+      toast.warning(`Puedes guardar hasta ${LIMITES_IMPORTAR.logros} logros por experiencia.`);
+      return;
+    }
     setCvData(prev => {
       const exps = [...prev.experiencias];
       exps[expIndex] = { 
@@ -306,10 +359,14 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
   };
 
   const addEducacionManual = () => {
+    if ((cvData.educacion || []).length >= LIMITES_IMPORTAR.estudios) {
+      toast.warning(`Puedes guardar hasta ${LIMITES_IMPORTAR.estudios} estudios.`);
+      return;
+    }
     const nuevaEdu: Educacion = {
       titulo: "Nueva Carrera o Certificación",
       institucion: "Nueva Institución",
-      año: new Date().getFullYear()
+      año: anioEnChetumal()
     };
     setCvData(prev => ({
       ...prev,
@@ -326,12 +383,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
 
   // Enviar a guardar en Base de Datos
   const handleSave = async () => {
-    // Validar datos mínimos
-    if (!cvData.resumen.trim()) {
-      toast.error("El resumen profesional no puede estar vacío");
-      return;
-    }
-
+    // Un resumen vacío conserva la biografía actual (KAN-48)
     const expsIncompletas = cvData.experiencias.some(exp => !exp.empresa.trim() || !exp.puesto.trim() || !exp.fechaInicio);
     if (expsIncompletas) {
       toast.error("Por favor completa los campos obligatorios de todas las experiencias (Empresa, Puesto y Fecha de Inicio).");
@@ -375,7 +427,10 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
       }
 
       setStep("SUCCESS");
-      toast.success("¡Tu perfil ha sido actualizado!");
+      const conservadas: string[] = Array.isArray(result.conservadas) ? result.conservadas : [];
+      toast.success(conservadas.length > 0
+        ? `¡Tu perfil ha sido actualizado! Se conservó lo que ya tenías en: ${conservadas.map((c) => NOMBRE_SECCION[c] ?? c).join(", ")}.`
+        : "¡Tu perfil ha sido actualizado!", { duration: 6000 });
     } catch (error: any) {
       console.error(error);
       toast.error(error.message || "Ocurrió un error al guardar los cambios.");
@@ -406,7 +461,8 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
             </div>
           </div>
           <button 
-            onClick={onClose} 
+            onClick={pedirCerrar} 
+            aria-label="Cerrar"
             disabled={step === "PROCESSING" || isSaving}
             className="p-1.5 hover:bg-white/10 rounded-full transition-colors text-white/80 hover:text-white"
           >
@@ -420,12 +476,12 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
           {/* STEP 1: UPLOAD */}
           {step === "UPLOAD" && (
             <div className="space-y-6">
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex gap-3 text-amber-800">
-                <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600" />
-                <div className="text-xs leading-relaxed">
-                  <span className="font-bold">¡Atención!</span> La importación reemplazará tus experiencias laborales, habilidades e idiomas actuales en tu perfil por la información extraída de tu documento. Podrás editarla antes de confirmar el guardado.
-                </div>
-              </div>
+              <AvisoReemplazo acreditacionesDisponibles={acreditacionesDisponibles} />
+              {uso && (
+                <p className={`text-xs font-semibold ${uso.restantes > 0 ? "text-teal-700" : "text-red-700"}`} role="status">
+                  {uso.mensaje}
+                </p>
+              )}
 
               <input 
                 type="file" 
@@ -439,8 +495,11 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-2xl p-12 text-center transition-all cursor-pointer flex flex-col items-center justify-center min-h-[300px] ${
+                onClick={() => { if (!sinUsos) fileInputRef.current?.click(); }}
+                aria-disabled={sinUsos}
+                className={`border-2 border-dashed rounded-2xl p-12 text-center transition-all flex flex-col items-center justify-center min-h-[300px] ${
+                  sinUsos ? "opacity-50 cursor-not-allowed border-gray-200 bg-gray-50" : "cursor-pointer"
+                } ${
                   isDragging 
                     ? "border-teal-500 bg-teal-50/50" 
                     : "border-gray-300 bg-white hover:border-teal-400 hover:bg-gray-50"
@@ -484,14 +543,16 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                 <Sparkles className="w-5 h-5 text-emerald-600 shrink-0" />
                 <span>Se han extraído los siguientes datos. Revisa la información y edita o agrega detalles en los campos si es necesario.</span>
               </div>
+              <AvisoReemplazo acreditacionesDisponibles={acreditacionesDisponibles} />
 
               {/* SECCIÓN: BIO/RESUMEN */}
               <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-3">
                 <label className="block text-sm font-bold text-gray-800">Acerca de Mí (Resumen Profesional)</label>
                 <textarea 
                   value={cvData.resumen}
+                  maxLength={LIMITES_IMPORTAR.resumen}
                   onChange={(e) => updateResumen(e.target.value)}
-                  placeholder="Escribe un breve resumen de tu trayectoria..."
+                  placeholder="Escribe un breve resumen de tu trayectoria. Si lo dejas vacío, se conserva tu biografía actual."
                   rows={4}
                   className="w-full border border-gray-200 focus:border-teal-500 rounded-xl p-3 text-sm focus:ring-1 focus:ring-teal-500 outline-none transition-all resize-none text-gray-700"
                 />
@@ -507,6 +568,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                   <input 
                     type="text" 
                     value={newHabilidad}
+                    maxLength={LIMITES_IMPORTAR.etiqueta}
                     onChange={(e) => setNewHabilidad(e.target.value)}
                     placeholder="Agregar habilidad (ej. React, Excel, Liderazgo)"
                     onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addHabilidad())}
@@ -547,6 +609,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                   <input 
                     type="text" 
                     value={newIdioma}
+                    maxLength={LIMITES_IMPORTAR.etiqueta}
                     onChange={(e) => setNewIdioma(e.target.value)}
                     placeholder="Agregar idioma (ej. Inglés - B2, Alemán - Básico)"
                     onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addIdioma())}
@@ -618,6 +681,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                           <input 
                             type="text" 
                             value={exp.empresa}
+                            maxLength={LIMITES_IMPORTAR.empresa}
                             onChange={(e) => updateExperienciaField(idx, "empresa", e.target.value)}
                             placeholder="Nombre de la empresa"
                             className="w-full border border-gray-200 focus:border-teal-500 rounded-xl px-3 py-2 text-sm outline-none transition-all text-gray-700"
@@ -628,6 +692,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                           <input 
                             type="text" 
                             value={exp.puesto}
+                            maxLength={LIMITES_IMPORTAR.puesto}
                             onChange={(e) => updateExperienciaField(idx, "puesto", e.target.value)}
                             placeholder="Cargo ocupado"
                             className="w-full border border-gray-200 focus:border-teal-500 rounded-xl px-3 py-2 text-sm outline-none transition-all text-gray-700"
@@ -693,6 +758,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                               <input 
                                 type="text"
                                 value={logro}
+                                maxLength={LIMITES_IMPORTAR.logro}
                                 onChange={(e) => updateLogro(idx, lIdx, e.target.value)}
                                 className="flex-1 border-b border-gray-200 focus:border-teal-500 py-1 text-xs outline-none transition-all text-gray-600"
                               />
@@ -757,6 +823,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                           <input 
                             type="text" 
                             value={edu.titulo}
+                            maxLength={LIMITES_IMPORTAR.titulo}
                             onChange={(e) => updateEducacionField(idx, "titulo", e.target.value)}
                             placeholder="Ej. TSU en Desarrollo de Software"
                             className="w-full border border-gray-200 focus:border-teal-500 rounded-xl px-3 py-2 text-sm outline-none transition-all text-gray-700"
@@ -777,6 +844,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                           <input 
                             type="text" 
                             value={edu.institucion}
+                            maxLength={LIMITES_IMPORTAR.institucion}
                             onChange={(e) => updateEducacionField(idx, "institucion", e.target.value)}
                             placeholder="Ej. Universidad Tecnológica de Chetumal"
                             className="w-full border border-gray-200 focus:border-teal-500 rounded-xl px-3 py-2 text-sm outline-none transition-all text-gray-700"
@@ -820,11 +888,34 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
         </div>
 
         {/* Footer */}
-        {step === "PREVIEW" && (
+        {step === "PREVIEW" && descartar && (
+          <div className="p-4 md:p-6 border-t border-amber-200 bg-amber-50 flex flex-col sm:flex-row gap-3 justify-between items-center shrink-0" role="alert">
+            <p className="text-xs text-amber-800 font-medium flex-1 min-w-0">
+              Vas a descartar este análisis. Ya contó en tus análisis del mes y estos datos no se guardarán.
+            </p>
+            <div className="flex gap-2 w-full sm:w-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => setDescartar(null)}
+                className="flex-1 sm:flex-none px-4 py-2 text-sm font-semibold border border-gray-200 bg-white text-gray-700 rounded-xl hover:bg-gray-100 transition-colors"
+              >
+                Seguir revisando
+              </button>
+              <button
+                type="button"
+                onClick={confirmarDescarte}
+                className="flex-1 sm:flex-none px-4 py-2 text-sm font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-xl transition-colors"
+              >
+                Descartar
+              </button>
+            </div>
+          </div>
+        )}
+        {step === "PREVIEW" && !descartar && (
           <div className="p-4 md:p-6 border-t border-gray-100 bg-gray-50 flex flex-col sm:flex-row gap-3 justify-end items-center shrink-0">
             <button 
               type="button" 
-              onClick={() => setStep("UPLOAD")}
+              onClick={() => setDescartar("atras")}
               disabled={isSaving}
               className="w-full sm:w-auto px-5 py-2.5 text-sm font-semibold border border-gray-200 text-gray-600 rounded-xl hover:bg-gray-100 transition-colors disabled:opacity-50"
             >
@@ -842,7 +933,7 @@ export default function ImportarCVModal({ onClose }: ImportarCVModalProps) {
                 </>
               ) : (
                 <>
-                  <Sparkles className="w-4 h-4" /> Confirmar e Importar Perfil
+                  <Sparkles className="w-4 h-4" /> Reemplazar mi perfil con estos datos
                 </>
               )}
             </button>

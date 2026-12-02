@@ -102,7 +102,7 @@ export default function SeccionSuspension({ isOpen, onToggle }: SeccionSuspensio
                                 <h3 className="text-base font-bold">Suspender mi cuenta</h3>
                             </div>
                             <p className="text-sm text-muted-foreground leading-relaxed font-medium">
-                                Si decides suspender tu cuenta, se cerrará tu sesión de inmediato y se eliminarán permanentemente todas tus postulaciones activas. Tu perfil ya no será visible para las empresas. Tendrás un plazo de **15 días de gracia** para reactivar tu cuenta simplemente volviendo a iniciar sesión. Si transcurre este periodo, tu cuenta se eliminará por completo.
+                                Si decides suspender tu cuenta, se cerrará tu sesión de inmediato y tu perfil ya no será visible para las empresas. Tus postulaciones en proceso se cancelarán; las empresas conservan las que ya habían recibido, sin tu nombre. Tendrás <span className="font-bold text-foreground">15 días</span> para reactivar tu cuenta volviendo a iniciar sesión, pero lo cancelado seguirá cancelado. Pasado ese plazo, se borran tu cuenta, tu perfil, tu CV, tus fotos y los documentos que compartiste; tus mensajes, publicaciones y comentarios se conservan sin tu nombre.
                             </p>
                             <div className="flex justify-end">
                                 <Button
@@ -129,7 +129,7 @@ export default function SeccionSuspension({ isOpen, onToggle }: SeccionSuspensio
                         </div>
 
                         <p className="text-sm text-muted-foreground leading-relaxed">
-                            Esta acción desactivará tu perfil y eliminará permanentemente todas tus postulaciones activas de inmediato. Para confirmar la suspensión, por favor ingresa tu contraseña y escribe <span className="font-bold text-foreground">CONFIRMAR</span>.
+                            Esta acción ocultará tu perfil y cancelará de inmediato tus postulaciones en proceso, sin volver a enviarlas aunque reactives tu cuenta. Para confirmar la suspensión, por favor ingresa tu contraseña y escribe <span className="font-bold text-foreground">CONFIRMAR</span>.
                         </p>
 
                         <div className="space-y-4">
@@ -193,7 +193,7 @@ export default function SeccionSuspension({ isOpen, onToggle }: SeccionSuspensio
                         </div>
                         <h3 className="text-2xl font-black text-foreground">Lamentamos que tengas que irte</h3>
                         <p className="text-muted-foreground text-sm leading-relaxed">
-                            Tu cuenta ha sido desactivada temporalmente y tus postulaciones han sido dadas de baja. Esperamos que vuelvas pronto.
+                            Tu cuenta ha sido desactivada temporalmente y tus postulaciones en proceso se cancelaron. Esperamos que vuelvas pronto.
                         </p>
                         <div className="w-full bg-muted h-1.5 rounded-full overflow-hidden">
                             <div className="bg-primary h-full animate-[progress_5s_linear_forwards]"></div>
@@ -216,7 +216,7 @@ export default function SeccionSuspension({ isOpen, onToggle }: SeccionSuspensio
                             <div className="flex items-center gap-3 text-sm">
                                 <div className={`w-2.5 h-2.5 rounded-full ${deactivationStep >= 1 ? "bg-destructive shadow-[0_0_8px_rgba(239,68,68,0.5)]" : "bg-muted-foreground/40"}`}></div>
                                 <span className={deactivationStep >= 1 ? "text-foreground font-bold" : "text-muted-foreground"}>
-                                    Eliminando postulaciones activas...
+                                    Cancelando postulaciones en proceso...
                                 </span>
                             </div>
 
@@ -230,7 +230,7 @@ export default function SeccionSuspension({ isOpen, onToggle }: SeccionSuspensio
                             <div className="flex items-center gap-3 text-sm">
                                 <div className={`w-2.5 h-2.5 rounded-full ${deactivationStep >= 3 ? "bg-destructive shadow-[0_0_8px_rgba(239,68,68,0.5)]" : "bg-muted-foreground/40"}`}></div>
                                 <span className={deactivationStep >= 3 ? "text-foreground font-bold" : "text-muted-foreground"}>
-                                    Programando fecha de purga (15 días)...
+                                    Programando el borrado de la cuenta (15 días)...
                                 </span>
                             </div>
 

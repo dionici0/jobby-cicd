@@ -1,8 +1,20 @@
-import { EstatusVacante } from "@prisma/client"
+import { EstatusVacante, type Prisma } from "@prisma/client"
 import { ejecutarTransaccionSeleccion, ErrorProcesoSeleccion } from "@/lib/postulaciones/transaccion"
-import { inicioDeHoyLocal } from "@/lib/vacanteEstatus"
+import { corteFechaLimiteVigente } from "@/lib/fechasChetumal"
+import { ACCION_VACANTE_VENCIDA, ACTOR_SISTEMA, OBJETIVO_VACANTE, registrarEnBitacora } from "@/lib/cuentas/bitacora"
 
-/** Marca ABIERTA/PAUSADA con fecha pasada como VENCIDA (lazy sync). Solo servidor. */
+/** RN-ADM-07 (DEC-050): el vencimiento es automático y queda como «Sistema», lo haga la tarea diaria o esta revisión. */
+export async function registrarVencimientoEnBitacora(tx: Prisma.TransactionClient, vacanteId: number, estatusAnterior: EstatusVacante) {
+    await registrarEnBitacora(tx, {
+        actor: { tipo: ACTOR_SISTEMA }, accion: ACCION_VACANTE_VENCIDA, objetivoTipo: OBJETIVO_VACANTE, objetivoId: vacanteId,
+        antes: { estatus: estatusAnterior }, despues: { estatus: EstatusVacante.VENCIDA },
+    })
+}
+
+/**
+ * Marca ABIERTA/PAUSADA con fecha pasada como VENCIDA (lazy sync). Solo servidor. Usa el mismo corte
+ * que la tarea diaria: una fecha límite anterior a hoy en Chetumal ya venció (RN-VAC-04).
+ */
 export async function sincronizarVacantesVencidas(empresaId?: number) {
     await ejecutarTransaccionSeleccion(async (tx) => {
         const empresas = await tx.empresa.findMany({
@@ -11,7 +23,7 @@ export async function sincronizarVacantesVencidas(empresaId?: number) {
         })
         for (const empresa of empresas) {
             await tx.$queryRaw`SELECT id FROM "Empresa" WHERE id = ${empresa.id} FOR UPDATE`
-            const inicioHoy = inicioDeHoyLocal()
+            const inicioHoy = corteFechaLimiteVigente()
             const candidatas = await tx.vacante.findMany({
                 where: { empresaId: empresa.id, estatus: { in: [EstatusVacante.ABIERTA, EstatusVacante.PAUSADA] }, fecha_limite: { lt: inicioHoy } },
                 select: { id: true }, orderBy: { id: "asc" },
@@ -27,6 +39,7 @@ export async function sincronizarVacantesVencidas(empresaId?: number) {
                     data: { estatus: EstatusVacante.VENCIDA },
                 })
                 if (resultado.count !== 1) throw new ErrorProcesoSeleccion("La vacante cambió durante la actualización de vencimiento.")
+                await registrarVencimientoEnBitacora(tx, vacante.id, vacante.estatus)
             }
         }
     })

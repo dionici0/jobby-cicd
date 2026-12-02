@@ -1,6 +1,8 @@
-import { EstatusVacante, Prisma } from "@prisma/client";
-import { fechaLimiteVigente } from "@/lib/vacanteEstatus";
+import { EstadoCuenta, EstatusVacante, Prisma } from "@prisma/client";
+import { fechaLimiteVigente } from "@/lib/fechasChetumal";
+import { codigoVencido } from "@/lib/registro/registroPendiente";
 import { ErrorProcesoSeleccion, ejecutarTransaccionSeleccion } from "./transaccion";
+import { anonimizarBitacoraDeCuenta } from "@/lib/cuentas/bitacora";
 
 export async function bloquearCuentaCascada(tx: Prisma.TransactionClient, usuarioId: number) {
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${usuarioId} FOR UPDATE`;
@@ -57,16 +59,18 @@ export async function omitirOutboxCuenta(tx: Prisma.TransactionClient, postulaci
 }
 
 /**
- * Suspension de cuenta del estudiante: sus postulaciones se borran, pero antes se avisa a
+ * Baja del estudiante: antes de cancelar sus postulaciones (RN-CTA-12), se avisa a
  * cada empresa donde tenia una plaza CONFIRMADA o una reserva vigente. Si la vacante estaba
  * cerrada por CUPO_CUBIERTO y la plaza liberada era confirmada, se reabre:
  * ABIERTA si la fecha sigue vigente, VENCIDA si ya paso (la empresa decide si extiende) y
  * PAUSADA si la empresa no esta APROBADA. Los candidatos ya rechazados por cupo no se tocan.
+ * El aviso va solo a la campana de la empresa (RN-NOT-03) y no nombra al estudiante (DEC-069).
  * Requiere que bloquearCascadasCuenta ya haya bloqueado Empresa -> Vacante -> Postulacion -> Asignacion.
+ * Devuelve las postulaciones cuya empresa ya recibió este aviso.
  */
 export async function liberarPlazasPorSuspensionEstudiante(
     tx: Prisma.TransactionClient, estudianteId: number, ahora: Date,
-) {
+): Promise<number[]> {
     const asignaciones = await tx.asignacionPlaza.findMany({
         where: {
             postulacion: { estudianteId },
@@ -74,10 +78,9 @@ export async function liberarPlazasPorSuspensionEstudiante(
         },
         orderBy: { id: "asc" },
         include: {
-            postulacion: { select: { estudiante: { select: { nombre: true, apellidoPaterno: true } } } },
             vacante: { include: { empresa: { select: {
-                nombre_comercial: true, estatus_verificacion: true,
-                usuario: { select: { id: true, correo: true } },
+                estatus_verificacion: true,
+                usuario: { select: { id: true, estadoCuenta: true } },
             } } } },
         },
     });
@@ -87,8 +90,9 @@ export async function liberarPlazasPorSuspensionEstudiante(
         const empresa = vacante.empresa;
         let estatusReapertura: EstatusVacante | null = null;
 
+        // Una empresa desactivada no recupera vacantes: su cierre es definitivo (RN-CTA-11, KAN-45)
         if (asignacion.estatus === "CONFIRMADA" && vacante.estatus === EstatusVacante.CERRADA &&
-            vacante.causaConclusion === "CUPO_CUBIERTO") {
+            vacante.causaConclusion === "CUPO_CUBIERTO" && empresa.usuario.estadoCuenta === EstadoCuenta.ACTIVA) {
             const confirmadasRestantes = await tx.asignacionPlaza.count({ where: {
                 vacanteId: vacante.id, estatus: "CONFIRMADA", postulacion: { estudianteId: { not: estudianteId } },
             } });
@@ -110,8 +114,6 @@ export async function liberarPlazasPorSuspensionEstudiante(
             }
         }
 
-        const estudiante = asignacion.postulacion.estudiante;
-        const nombre = `${estudiante.nombre} ${estudiante.apellidoPaterno}`;
         const plaza = asignacion.estatus === "CONFIRMADA" ? "su plaza confirmada" : "su reserva de plaza";
         const detalle = estatusReapertura === EstatusVacante.ABIERTA
             ? " La vacante se reabrió y vuelve a recibir postulaciones."
@@ -120,8 +122,8 @@ export async function liberarPlazasPorSuspensionEstudiante(
                 : estatusReapertura === EstatusVacante.PAUSADA
                     ? " La vacante se reabrió en pausa."
                     : " Ese lugar vuelve a estar disponible.";
-        const titulo = estatusReapertura ? "Plaza liberada: vacante reabierta" : "Plaza liberada por suspensión de cuenta";
-        const mensaje = `${nombre} suspendió su cuenta y ${plaza} en "${vacante.titulo}" quedó liberada.${detalle}`;
+        const titulo = estatusReapertura ? "Plaza liberada: vacante reabierta" : "Plaza liberada";
+        const mensaje = `La persona que tenía ${plaza} en «${vacante.titulo}» ya no está disponible en Joby, así que quedó liberada.${detalle}`;
 
         await tx.notificacion.create({ data: {
             usuarioId: empresa.usuario.id, titulo, mensaje, enlace: "/empresa/vacantes", tipo: "GENERAL",
@@ -132,33 +134,50 @@ export async function liberarPlazasPorSuspensionEstudiante(
             ON CONFLICT ("usuarioId")
             DO UPDATE SET "revision" = "BandejaEstado"."revision" + 1, "updatedAt" = NOW()
         `;
-        // Sin postulacionId: la postulacion se borra en esta misma transaccion.
-        await tx.outboxEvento.create({ data: {
-            tipo: "AVISO_EMPRESA", postulacionId: null,
-            destinatarioEmail: empresa.usuario.correo, destinatarioNombre: empresa.nombre_comercial,
-            asunto: `${titulo} - ${vacante.titulo}`, titulo, mensaje,
-            enlace: "/empresa/vacantes", enlaceTexto: "Ver mis vacantes", tipoColor: "WARNING",
-            claveDeduplicacion: `plaza-liberada-suspension:${asignacion.id}:${asignacion.version}`,
-            notBefore: ahora, estado: "PENDIENTE",
-        } });
     }
-    return asignaciones.length;
+    return asignaciones.map((asignacion) => asignacion.postulacionId);
 }
 
-export async function eliminarCuentaNoVerificada(usuarioId: number, otpExpiradoEsperado?: Date) {
+/**
+ * Borra un registro pendiente cuyo código ya venció, para liberar su matrícula o RFC (RN-CTA-06,
+ * DEC-074). `otpExpiradoEsperado` es la expiración que se leyó (`null` si ya se había borrado): si
+ * cambió o el código volvió a estar vigente, no borra nada. No hay forma de borrar un pendiente con
+ * el código vigente.
+ */
+export async function eliminarCuentaNoVerificada(usuarioId: number, otpExpiradoEsperado: Date | null) {
+    return borrarRegistroPendiente(usuarioId, otpExpiradoEsperado, { soloConCodigoVencido: true });
+}
+
+/**
+ * HZ-96 (KAN-29): el código del registro no se pudo enviar, así que el registro recién creado se deshace y el correo, la
+ * matrícula o el RFC quedan libres para reintentar. Solo borra si la cuenta sigue pendiente con el mismo código, es
+ * decir, si nadie la tocó desde que se creó.
+ */
+export async function deshacerRegistroSinCodigo(usuarioId: number, otpExpiresAt: Date) {
+    return borrarRegistroPendiente(usuarioId, otpExpiresAt, { soloConCodigoVencido: false });
+}
+
+async function borrarRegistroPendiente(
+    usuarioId: number,
+    otpEsperado: Date | null,
+    { soloConCodigoVencido }: { soloConCodigoVencido: boolean },
+) {
     return ejecutarTransaccionSeleccion(async (tx) => {
         const usuario = await bloquearCuentaCascada(tx, usuarioId);
         const ahora = new Date();
-        if (!usuario || usuario.verifiedAt !== null || (otpExpiradoEsperado && (
-            !usuario.otpExpiresAt || usuario.otpExpiresAt.getTime() !== otpExpiradoEsperado.getTime() ||
-            usuario.otpExpiresAt >= ahora
-        ))) return false;
+        if (!usuario || usuario.estadoCuenta !== EstadoCuenta.PENDIENTE) return false;
+        const mismaExpiracion = usuario.otpExpiresAt?.getTime() === otpEsperado?.getTime();
+        if (!mismaExpiracion || (soloConCodigoVencido && !codigoVencido(usuario.otpExpiresAt, ahora))) return false;
         const ids = await bloquearCascadasCuenta(tx, usuarioId);
         await omitirOutboxCuenta(tx, ids);
+        // RN-ADM-07: la bitácora se conserva sin sus datos (una matrícula que corrigió la escuela)
+        await anonimizarBitacoraDeCuenta(tx, usuarioId);
+        const vencimiento = !otpEsperado ? null
+            : soloConCodigoVencido ? { equals: otpEsperado, lt: new Date() } : { equals: otpEsperado };
         const eliminado = await tx.user.deleteMany({ where: {
             id: usuarioId,
-            verifiedAt: null,
-            ...(otpExpiradoEsperado ? { otpExpiresAt: { equals: otpExpiradoEsperado, lt: new Date() } } : {}),
+            estadoCuenta: EstadoCuenta.PENDIENTE,
+            otpExpiresAt: vencimiento,
         } });
         // Un conflicto debe abortar tambien la supresion de outbox.
         if (eliminado.count !== 1) throw new ErrorProcesoSeleccion("El registro cambió. Vuelve a intentarlo.");

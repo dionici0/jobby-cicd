@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { encodeId } from "@/lib/hash";
 import { encodeId as encodeIdSqids } from "@/lib/utils/hash";
 import { esVisibleParaEstudiantes } from "@/lib/vacanteEstatus";
+import { SELECT_VISIBILIDAD_EMPRESA } from "@/lib/cuentas/visibilidad";
 import { decodeId } from "@/lib/hash";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/vacantes/[id] — Detalle público de vacante (web, TV y móvil).
  * Acepta id numérico o hash ofuscado (Base36/Sqids). Solo devuelve vacantes
- * visibles para estudiantes (ABIERTA + empresa APROBADA + vigente).
+ * visibles para estudiantes (ABIERTA + empresa APROBADA y con la cuenta activa + vigente).
  */
 export async function GET(
     request: NextRequest,
@@ -33,7 +34,7 @@ export async function GET(
                         logo_url: true,
                         municipio: true,
                         estado: true,
-                        estatus_verificacion: true,
+                        ...SELECT_VISIBILIDAD_EMPRESA, // RN-GEN-05
                     },
                 },
             },
@@ -75,7 +76,6 @@ export async function GET(
                 sueldo_min: vacante.sueldo_min,
                 sueldo_max: vacante.sueldo_max,
                 horario: vacante.horario,
-                numPosiciones: vacante.numPosiciones,
                 fecha_limite: vacante.fecha_limite ? vacante.fecha_limite.toISOString() : null,
                 createdAt: vacante.createdAt.toISOString(),
                 empresa: vacante.empresa

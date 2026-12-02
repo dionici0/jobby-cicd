@@ -7,10 +7,13 @@ import { Heart, Building2, Briefcase, Trash2, ShieldCheck, Clock, MessageSquare,
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "sonner";
 import { establecerReaccionAction, retirarPublicacionAction, compartirPublicacionAction } from "@/actions/comunidad/publicaciones";
+import { JobyConfirmDialog } from "@/components/joby";
 import ModalReportar from "./ModalReportar";
 import SeccionComentarios from "./SeccionComentarios";
 import { TarjetaLogroPublicacion } from "./TarjetaLogroPublicacion";
 import { encodeId } from "@/lib/hash";
+import { formatearInstante } from "@/lib/fechasChetumal";
+import { etiquetaContrato, etiquetaModalidad } from "@/lib/etiquetasVacante";
 
 interface PublicacionCardProps {
     publicacion: {
@@ -30,6 +33,8 @@ interface PublicacionCardProps {
             apellidoPaterno: string;
             foto_perfil_url: string | null;
             carrera?: { nombre: string };
+            /** RN-GEN-03 (HZ-76): su enlace firmado `/p/<enlace>`, solo si compartió su perfil. */
+            enlacePerfil?: string | null;
         } | null;
         vacante: {
             id: number;
@@ -46,15 +51,18 @@ interface PublicacionCardProps {
         esMio: boolean;
     };
     onRetirada?: (id: number) => void;
+    /** RN-EMP-14: en la vista previa de un perfil que no es público no se reporta ni se comparte. */
+    soloLectura?: boolean;
 }
 
-export default function PublicacionCard({ publicacion, onRetirada }: PublicacionCardProps) {
+export default function PublicacionCard({ publicacion, onRetirada, soloLectura = false }: PublicacionCardProps) {
     const [dioLike, setDioLike] = useState(publicacion.dioLike);
     const [likes, setLikes] = useState(publicacion.conteoLikes);
     const [comentariosCount, setComentariosCount] = useState(publicacion.conteoComentarios || 0);
     const [mostrarComentarios, setMostrarComentarios] = useState(false);
     const [reaccionando, setReaccionando] = useState(false);
     const [retirando, setRetirando] = useState(false);
+    const [confirmarRetiro, setConfirmarRetiro] = useState(false);
     const [compartirAbierto, setCompartirAbierto] = useState(false);
     const [linkCopiado, setLinkCopiado] = useState(false);
 
@@ -62,9 +70,8 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
     const autorNombre = esEmpresa
         ? publicacion.empresa?.nombre_comercial
         : `${publicacion.autorEstudiante?.nombre || "Estudiante"} ${publicacion.autorEstudiante?.apellidoPaterno || ""}`.trim();
-    const autorSubtitulo = esEmpresa
-        ? "Empresa Validada"
-        : publicacion.autorEstudiante?.carrera?.nombre || "Comunidad Universitaria";
+    // La insignia «Validada» de la empresa sale aparte y solo si está aprobada (RN-EMP-14); esto es la carrera del estudiante
+    const autorSubtitulo = publicacion.autorEstudiante?.carrera?.nombre || "Comunidad Universitaria";
     const autorAvatar = esEmpresa ? publicacion.empresa?.logo_url : publicacion.autorEstudiante?.foto_perfil_url;
 
     const handleLike = async () => {
@@ -88,7 +95,6 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
     };
 
     const handleRetirar = async () => {
-        if (!confirm("¿Estás seguro de que deseas retirar esta publicación?")) return;
         setRetirando(true);
 
         const res = await retirarPublicacionAction({
@@ -96,6 +102,7 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
         });
 
         setRetirando(false);
+        setConfirmarRetiro(false);
         if (res.error) {
             toast.error(res.error);
         } else {
@@ -170,11 +177,7 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
         setCompartirAbierto(false);
     }
 
-    const fechaFormateada = new Date(publicacion.createdAt).toLocaleDateString("es-MX", {
-        day: "numeric",
-        month: "short",
-        year: "numeric"
-    });
+    const fechaFormateada = formatearInstante(publicacion.createdAt, "corta");
 
     return (
         <article className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl p-5 sm:p-6 shadow-sm hover:shadow-md transition-all">
@@ -188,6 +191,9 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
                                 alt={autorNombre || "Avatar"}
                                 width={44}
                                 height={44}
+                                // El logo de la empresa llega por su dirección con `?v=` (HZ-133), que el optimizador de
+                                // Next rechaza; antes era un `data:` y ya se mostraba sin optimizar
+                                unoptimized
                                 className="w-full h-full object-cover"
                             />
                         ) : esEmpresa ? (
@@ -205,9 +211,9 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
                                 >
                                     {autorNombre}
                                 </Link>
-                            ) : publicacion.autorEstudiante?.id ? (
+                            ) : publicacion.autorEstudiante?.enlacePerfil ? (
                                 <Link
-                                    href={`/p/${encodeId(publicacion.autorEstudiante.id)}`}
+                                    href={`/p/${publicacion.autorEstudiante.enlacePerfil}`}
                                     className="font-semibold text-stone-900 dark:text-stone-100 hover:text-teal-600 dark:hover:text-teal-400 transition-colors text-sm sm:text-base"
                                 >
                                     {autorNombre}
@@ -243,21 +249,36 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
                 </div>
 
                 <div className="flex items-center gap-2">
-                    <ModalReportar
-                        tipoDestino="PUBLICACION"
-                        targetId={publicacion.id}
-                        tituloElemento={`Publicación de ${autorNombre}`}
-                    />
+                    {/* La publicación propia se retira, no se reporta */}
+                    {!soloLectura && !publicacion.esMio && (
+                        <ModalReportar
+                            tipoDestino="PUBLICACION"
+                            targetId={publicacion.id}
+                            tituloElemento={`Publicación de ${autorNombre}`}
+                        />
+                    )}
                     {publicacion.esMio && (
-                        <button
-                            type="button"
-                            onClick={handleRetirar}
-                            disabled={retirando}
-                            className="p-1.5 text-stone-400 hover:text-red-600 dark:hover:text-red-400 transition-colors rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800"
-                            title="Retirar publicación"
-                        >
-                            <Trash2 className="w-4 h-4" />
-                        </button>
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setConfirmarRetiro(true)}
+                                disabled={retirando}
+                                className="p-1.5 text-stone-400 hover:text-red-600 dark:hover:text-red-400 transition-colors rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800"
+                                title="Retirar publicación"
+                                aria-label="Retirar publicación"
+                            >
+                                <Trash2 className="w-4 h-4" />
+                            </button>
+                            <JobyConfirmDialog
+                                open={confirmarRetiro}
+                                onOpenChange={setConfirmarRetiro}
+                                title="¿Retirar esta publicación?"
+                                description="Dejará de verse en el muro de la comunidad."
+                                confirmLabel="Retirar"
+                                loading={retirando}
+                                onConfirm={handleRetirar}
+                            />
+                        </>
                     )}
                 </div>
             </div>
@@ -280,9 +301,9 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
                                 {publicacion.vacante.titulo}
                             </h4>
                             <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400 flex-wrap">
-                                <span>{publicacion.vacante.tipo_contrato}</span>
+                                <span>{etiquetaContrato(publicacion.vacante.tipo_contrato)}</span>
                                 <span>•</span>
-                                <span>{publicacion.vacante.modalidad}</span>
+                                <span>{etiquetaModalidad(publicacion.vacante.modalidad)}</span>
                             </div>
                         </div>
 
@@ -340,6 +361,7 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
                         <span className="hidden sm:inline">comentario{comentariosCount !== 1 ? "s" : ""}</span>
                     </button>
 
+                    {!soloLectura && (
                     <Popover open={compartirAbierto} onOpenChange={setCompartirAbierto}>
                         <PopoverTrigger asChild>
                             <button
@@ -398,6 +420,7 @@ export default function PublicacionCard({ publicacion, onRetirada }: Publicacion
                             </div>
                         </PopoverContent>
                     </Popover>
+                    )}
                 </div>
 
                 <div className="text-xs text-stone-400">

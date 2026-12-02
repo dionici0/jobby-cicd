@@ -1,46 +1,78 @@
 import { prisma } from "@/lib/prisma";
 import Link from "next/link";
-import TableRowAcciones from "./TableRowAcciones";
-import SaludBadge from "@/components/SaludBadge";
-import { calcularSaludEmpresa } from "@/lib/saludEmpresa";
-import { Search } from "lucide-react";
+import { Eye, Search } from "lucide-react";
+import AvisoFaltantesEmpresa from "@/components/admin/AvisoFaltantesEmpresa";
+import { faltantesDelExpediente } from "@/lib/perfilEmpresa";
+import { COLOR_ESTADO_CUENTA, ETIQUETA_ESTADO_CUENTA } from "@/lib/auth/etiquetasEstadoCuenta";
+import { OBJETIVO_EMPRESA } from "@/lib/cuentas/bitacora";
+import { ACCION_PERFIL_PUBLICO_EDITADO } from "@/lib/empresas/accionesBitacora";
+import { DIAS_AVISO_PERFIL_EDITADO, textoPerfilEditado } from "@/lib/empresas/cambiosPerfilPublico";
+import { formatearInstante } from "@/lib/fechasChetumal";
+import { exigirPermisoAdmin } from "@/lib/auth/exigirPermisoAdmin";
+import type { Prisma } from "@prisma/client";
+import {
+    PESTANAS_EMPRESAS, TAMANO_PAGINA_EMPRESAS, diasEsperando, filtroPestanaEmpresas, leerPagina, leerPestana, ordenEmpresas,
+    textoEspera, type PestanaEmpresas,
+} from "@/lib/empresas/listaEmpresasAdmin";
+import { urlImagenEmpresa } from "@/lib/imagenes/imagenesEmpresa";
+
+export const dynamic = "force-dynamic";
 
 export default async function GestionEmpresasPage({
     searchParams
 }: {
-    searchParams: Promise<{ tab?: string; q?: string }>;
+    searchParams: Promise<{ tab?: string; q?: string; page?: string }>;
 }) {
+    // La página revisa el permiso por su cuenta: el layout no basta en una navegación parcial
+    await exigirPermisoAdmin("admin.empresas.revisar");
     const rawParams = await searchParams;
-    const tabActual = rawParams?.tab || "TODAS";
-    const searchQuery = rawParams?.q || "";
+    // HZ-18: una pestaña desconocida muestra «Todas» en vez de romper la consulta
+    const tabActual = leerPestana(rawParams?.tab);
+    const searchQuery = typeof rawParams?.q === "string" ? rawParams.q.trim().slice(0, 100) : "";
+    const pagina = leerPagina(rawParams?.page);
 
-    // Construimos el where de Prisma
-    const whereClause: any = {};
-    if (tabActual !== "TODAS") {
-        whereClause.estatus_verificacion = tabActual;
-    }
-    if (searchQuery) {
-        whereClause.OR = [
-            { nombre_comercial: { contains: searchQuery, mode: "insensitive" } },
-            { rfc: { contains: searchQuery, mode: "insensitive" } },
-            { razon_social: { contains: searchQuery, mode: "insensitive" } }
-        ];
-    }
+    const whereClause: Prisma.EmpresaWhereInput = {
+        ...filtroPestanaEmpresas(tabActual),
+        ...(searchQuery ? {
+            OR: [
+                { nombre_comercial: { contains: searchQuery, mode: "insensitive" } },
+                { rfc: { contains: searchQuery, mode: "insensitive" } },
+                { razon_social: { contains: searchQuery, mode: "insensitive" } },
+            ],
+        } : {}),
+    };
 
-    const empresas = await prisma.empresa.findMany({
-        where: whereClause,
-        orderBy: { updatedAt: 'desc' }
+    // HZ-18: la lista se pagina (como «Estudiantes»)
+    const [empresas, total] = await Promise.all([
+        prisma.empresa.findMany({
+            where: whereClause,
+            orderBy: ordenEmpresas(tabActual),
+            skip: (pagina - 1) * TAMANO_PAGINA_EMPRESAS,
+            take: TAMANO_PAGINA_EMPRESAS,
+            include: { usuario: { select: { estadoCuenta: true } } },
+        }),
+        prisma.empresa.count({ where: whereClause }),
+    ]);
+    const paginas = Math.max(1, Math.ceil(total / TAMANO_PAGINA_EMPRESAS));
+    // DEC-092: las que editaron su perfil público en los últimos 7 días, con la fecha del último cambio
+    const ahora = new Date();
+    const edicionesRecientes = empresas.length === 0 ? [] : await prisma.bitacoraAdmin.groupBy({
+        by: ["objetivoId"],
+        where: {
+            objetivoTipo: OBJETIVO_EMPRESA, objetivoId: { in: empresas.map((empresa) => empresa.id) }, accion: ACCION_PERFIL_PUBLICO_EDITADO,
+            createdAt: { gte: new Date(ahora.getTime() - DIAS_AVISO_PERFIL_EDITADO * 86_400_000) },
+        },
+        _max: { createdAt: true },
     });
-
-    // Pestañas (Tabs)
-    const tabs = [
-        { label: "Todas", value: "TODAS" },
-        { label: "Pendientes", value: "PENDIENTE" },
-        { label: "Requiere Cambios", value: "REQUIERE_CAMBIOS" },
-        { label: "Aprobadas", value: "APROBADA" },
-        { label: "Rechazadas", value: "RECHAZADA" },
-        { label: "Suspendidas", value: "SUSPENDIDA" }
-    ];
+    const ultimaEdicion = new Map(edicionesRecientes.map((fila) => [fila.objetivoId, fila._max.createdAt]));
+    const enlace = (cambios: { tab?: PestanaEmpresas; page?: number }) => {
+        const tab = cambios.tab ?? tabActual;
+        return `/admin/empresas?${new URLSearchParams({
+            tab, ...(searchQuery ? { q: searchQuery } : {}), ...(cambios.page && cambios.page > 1 ? { page: String(cambios.page) } : {}),
+        })}`;
+    };
+    // RN-ADM-10 (DEC-051): en «Pendientes» se ve desde cuándo espera cada solicitud
+    const muestraEspera = tabActual === "PENDIENTE";
 
     return (
         <div className="p-6 lg:p-10 max-w-7xl mx-auto font-sans">
@@ -50,7 +82,8 @@ export default async function GestionEmpresasPage({
             </header>
 
             {/* Controles de Filtros */}
-            <div className="flex flex-col md:flex-row justify-between items-center bg-white p-4 rounded-2xl shadow-sm border border-gray-100 mb-6 gap-4">
+            {/* Las 8 pestañas no caben junto al buscador: van debajo, en varias líneas si hace falta */}
+            <div className="flex flex-col bg-white p-4 rounded-2xl shadow-sm border border-gray-100 mb-6 gap-4">
                 
                 {/* SearchBar */}
                 <div className="relative w-full md:w-96">
@@ -67,13 +100,13 @@ export default async function GestionEmpresasPage({
                 </div>
 
                 {/* Tabs */}
-                <div className="flex overflow-x-auto w-full md:w-auto pb-1 md:pb-0 gap-2 shrink-0">
-                    {tabs.map((tab) => {
+                <div className="flex flex-wrap w-full gap-2">
+                    {PESTANAS_EMPRESAS.map((tab) => {
                         const isActivo = tabActual === tab.value;
                         return (
                             <Link 
                                 key={tab.value}
-                                href={`/admin/empresas?tab=${tab.value}${searchQuery ? `&q=${searchQuery}` : ''}`}
+                                href={enlace({ tab: tab.value })}
                                 className={`px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition-all ${
                                     isActivo 
                                     ? 'bg-primary text-white shadow-sm shadow-primary/20' 
@@ -97,35 +130,48 @@ export default async function GestionEmpresasPage({
                                 <th className="px-6 py-4">Contacto</th>
                                 <th className="px-6 py-4">RFC</th>
                                 <th className="px-6 py-4">Estado</th>
-                                <th className="px-6 py-4">Salud</th>
-                                <th className="px-6 py-4">Fecha Act.</th>
+                                <th className="px-6 py-4">{muestraEspera ? "Enviada" : "Fecha Act."}</th>
                                 <th className="px-6 py-4 text-right rounded-tr-3xl">Acciones</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
                             {empresas.length === 0 ? (
                                 <tr>
-                                    <td colSpan={7} className="px-6 py-12 text-center text-gray-400">
+                                    <td colSpan={6} className="px-6 py-12 text-center text-gray-400">
                                         No se encontraron empresas con este filtro.
                                     </td>
                                 </tr>
                             ) : (
                                 empresas.map((empresa) => {
-                                    const salud = calcularSaludEmpresa(empresa);
+                                    const estadoCuenta = empresa.usuario.estadoCuenta;
+                                    const editadaAt = ultimaEdicion.get(empresa.id);
+                                    // HZ-133: el logo va por su dirección, no dentro del HTML
+                                    const logo = urlImagenEmpresa(empresa.id, "logo", empresa.logo_url);
                                     return (
                                         <tr key={empresa.id} className="hover:bg-gray-50/50 transition-colors">
                                             <td className="px-6 py-4">
                                                 <div className="flex items-center gap-3">
                                                     <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold relative overflow-hidden border border-primary/20">
-                                                        {empresa.logo_url ? (
-                                                            <img src={empresa.logo_url} alt="Logo" className="w-full h-full object-cover"/>
+                                                        {logo ? (
+                                                            <img src={logo} alt="Logo" className="w-full h-full object-cover"/>
                                                         ) : (
                                                             empresa.nombre_comercial.charAt(0).toUpperCase()
                                                         )}
                                                     </div>
                                                     <div>
-                                                        <p className="font-bold text-gray-900">{empresa.nombre_comercial}</p>
+                                                        <p className="font-bold text-gray-900 flex items-center gap-1.5">
+                                                            {empresa.nombre_comercial}
+                                                            <AvisoFaltantesEmpresa faltantes={faltantesDelExpediente(empresa)} />
+                                                        </p>
                                                         <p className="text-xs text-gray-500 truncate w-40">{empresa.razon_social || "Sin Razón Social"}</p>
+                                                        {editadaAt && (
+                                                            <p className="text-xs text-sky-700 mt-0.5">
+                                                                {textoPerfilEditado(editadaAt, ahora)} ·{" "}
+                                                                <Link href={`/admin/empresas/${empresa.id}#historial-empresa`} className="font-semibold underline underline-offset-2">
+                                                                    Ver cambios
+                                                                </Link>
+                                                            </p>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </td>
@@ -149,19 +195,32 @@ export default async function GestionEmpresasPage({
                                                 }`}>
                                                     {empresa.estatus_verificacion.replace("_", " ")}
                                                 </span>
-                                            </td>
-                                            <td className="px-6 py-4">
-                                                {salud.aplica && salud.nivel ? (
-                                                    <SaludBadge nivel={salud.nivel} faltantes={salud.faltantes} />
-                                                ) : (
-                                                    <span className="text-xs text-gray-400">—</span>
+                                                {/* RN-ADM-05: si la cuenta no está activa (desactivada, baja pedida o sin verificar), se dice */}
+                                                {estadoCuenta !== "ACTIVA" && (
+                                                    <span className={`ml-1.5 inline-flex px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${COLOR_ESTADO_CUENTA[estadoCuenta]}`}>
+                                                        {ETIQUETA_ESTADO_CUENTA[estadoCuenta]}
+                                                    </span>
                                                 )}
                                             </td>
                                             <td className="px-6 py-4 text-gray-500 text-xs">
-                                                {empresa.updatedAt.toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                                {muestraEspera ? (
+                                                    empresa.solicitudEnviadaAt ? (
+                                                        <>
+                                                            <p>{formatearInstante(empresa.solicitudEnviadaAt, "corta")}</p>
+                                                            <p className="font-semibold text-amber-700">{textoEspera(diasEsperando(empresa.solicitudEnviadaAt, ahora))}</p>
+                                                        </>
+                                                    ) : "—"
+                                                ) : formatearInstante(empresa.updatedAt, "corta")}
                                             </td>
                                             <td className="px-6 py-4 text-right">
-                                                <TableRowAcciones empresaId={empresa.id} estatus={empresa.estatus_verificacion} />
+                                                {/* Suspender y desactivar están solo en la ficha, en «Sanciones» (PM, 2026-11-29) */}
+                                                <Link
+                                                    href={`/admin/empresas/${empresa.id}`}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-gray-50 hover:bg-gray-100 rounded-lg text-xs font-semibold text-gray-600 transition-colors"
+                                                >
+                                                    <Eye className="w-4 h-4" />
+                                                    Ver ficha
+                                                </Link>
                                             </td>
                                         </tr>
                                     );
@@ -171,6 +230,16 @@ export default async function GestionEmpresasPage({
                     </table>
                 </div>
             </div>
+
+            {paginas > 1 && (
+                <nav className="flex items-center justify-between mt-4 text-sm text-gray-600">
+                    <span>Página {Math.min(pagina, paginas)} de {paginas} · {total} empresas</span>
+                    <div className="flex gap-2">
+                        {pagina > 1 && <Link className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50" href={enlace({ page: Math.min(pagina, paginas) - 1 })}>Anterior</Link>}
+                        {pagina < paginas && <Link className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50" href={enlace({ page: pagina + 1 })}>Siguiente</Link>}
+                    </div>
+                </nav>
+            )}
         </div>
     );
 }

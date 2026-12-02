@@ -3,6 +3,9 @@ import { getUsuarioAutenticado } from '@/lib/auth/requireUser';
 import { prisma } from '@/lib/prisma';
 import { redirect } from 'next/navigation';
 import { calcularProgresoEmpresa } from '@/lib/perfilEmpresa';
+import VigiaSesion from '@/components/VigiaSesion';
+import { estaEncendido } from '@/lib/interruptores';
+import { urlImagenEmpresa } from '@/lib/imagenes/imagenesEmpresa';
 
 export default async function EmpresaLayout({ children }: { children: React.ReactNode; }) {
     const usuario = await getUsuarioAutenticado({
@@ -15,8 +18,9 @@ export default async function EmpresaLayout({ children }: { children: React.Reac
         redirect('/login?tipo=empresa');
     }
 
-    if (!usuario.verifiedAt) {
-        redirect(`/verificar-correo?email=${encodeURIComponent(usuario.correo)}`);
+    // DEC-014: el estado se lee de estadoCuenta
+    if (usuario.estadoCuenta === "PENDIENTE") {
+        redirect("/verificar-correo");
     }
 
     const empresa = await prisma.empresa.findUnique({
@@ -45,12 +49,16 @@ export default async function EmpresaLayout({ children }: { children: React.Reac
         progreso,
         faltantes,
         faltantesAlerta,
-        logoUrl: empresa.logo_url,
+        // HZ-133: el logo va por su dirección, no dentro del HTML de cada página del panel
+        logoUrl: urlImagenEmpresa(empresa.id, "logo", empresa.logo_url),
         estatus: empresa.estatus_verificacion,
     };
 
     return (
-        <DashboardShellEmpresa perfil={perfilReal}>
+        // P-GEN-05 / DEC-058 (PM 2026-11-24): apagados, «Comunidad» y «Mensajes» no aparecen
+        <DashboardShellEmpresa perfil={perfilReal} funciones={{ chat: estaEncendido('chat'), comunidad: estaEncendido('comunidad'), acreditaciones: estaEncendido('acreditaciones') }}>
+            {/* RN-CTA-10: si la escuela desactiva la cuenta con el panel abierto, lo lleva al login */}
+            <VigiaSesion rutaLogin="/login?tipo=empresa" />
             {children}
         </DashboardShellEmpresa>
     );

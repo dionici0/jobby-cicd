@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { encodeId as encodeIdSqids } from "@/lib/utils/hash"
 import { encodeId } from "@/lib/hash"
 import { ModalidadTrabajo, TipoContrato, Prisma } from "@prisma/client"
+import { filtroVacanteVisibleParaEstudiantes } from "@/lib/vacanteEstatus"
 
 export const dynamic = "force-dynamic"
 
@@ -40,21 +41,8 @@ export async function GET(request: NextRequest) {
 
         const skip = (page - 1) * limit
 
-        // 2. Construcción de filtros (sólo vacantes activas y vigentes)
-        const conditions: Prisma.VacanteWhereInput[] = [
-            { estatus: "ABIERTA" },
-            {
-                empresa: {
-                    estatus_verificacion: "APROBADA",
-                },
-            },
-            {
-                OR: [
-                    { fecha_limite: null },
-                    { fecha_limite: { gte: new Date() } },
-                ],
-            },
-        ]
+        // 2. Construcción de filtros: abiertas, vigentes y de empresas visibles (RN-VAC-04, RN-GEN-05)
+        const conditions: Prisma.VacanteWhereInput[] = [filtroVacanteVisibleParaEstudiantes()]
 
         // Filtro por texto libre
         if (search.trim()) {

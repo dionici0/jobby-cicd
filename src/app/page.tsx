@@ -1,16 +1,8 @@
-import { obtenerIndicadoresPublicos } from "@/lib/indicadoresPublicos";
 import LandingClient from "./page-components/LandingClient";
 
+// Se arma en cada visita para que el año del pie no se quede en el del despliegue
 export const dynamic = "force-dynamic";
 
-export default async function LandingPage() {
-    const indicadores = await obtenerIndicadoresPublicos();
-
-    return (
-        <LandingClient
-            estudiantes={indicadores.estudiantesRegistrados}
-            empresasVerificadas={indicadores.empresasVerificadas}
-            vacantesAbiertas={indicadores.vacantesAbiertas}
-        />
-    );
+export default function LandingPage() {
+    return <LandingClient />;
 }

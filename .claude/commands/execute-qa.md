@@ -79,12 +79,11 @@ The real route handlers to smoke-test (only the ones your module touches):
 |----------|---------|
 | `GET /api/vacantes` | Vacancy listing |
 | `POST /api/cv-assistant` | AI CV building |
-| `POST /api/cv-optimize` | AI text optimization |
 | `POST /api/cv-upload` | CV PDF upload + parse |
 | `POST /api/perfil/importar-ia` | AI profile import |
 | `GET /api/qr` | QR code generation |
 | `POST /api/smartwatch/code`, `GET /api/smartwatch/poll` | Device pairing |
-| `GET /api/cron/cleanup-users` | Scheduled cleanup (cron secret protected) |
+| `GET /api/cron/diaria` | Daily task: cleanups, vacancy expiry, 30-day closes, reminders, email queue (`Authorization: Bearer $CRON_SECRET`; do not call it with the real secret against a shared DB) |
 
 **Procedure:**
 1. For endpoints that require an authenticated session, first log in through the UI with Playwright, then read the `session` cookie value (via `browser_network_requests` or the browser cookie jar) and reuse it in curl as `-H "Cookie: session=<value>"`. Auth in this app is a **`session` cookie** (JWT signed with `jose`), NOT a `Authorization: Bearer` token to a REST API.

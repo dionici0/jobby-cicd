@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { ShieldAlert, Fingerprint } from "lucide-react"
+import { Fingerprint } from "lucide-react"
+import { LogoJoby } from "@/components/LogoJoby"
 import { loginAction } from "@/actions/auth"
 import { toast } from "sonner"
 
@@ -42,9 +43,7 @@ export default function AdminLoginPage() {
       <div className="w-full max-w-md relative z-10">
         <div className="bg-white border border-gray-200 rounded-3xl p-8 shadow-sm">
           <div className="flex flex-col items-center mb-8">
-            <div className="w-16 h-16 bg-emerald-50 border border-emerald-100 rounded-2xl flex items-center justify-center mb-6 text-emerald-600">
-               <ShieldAlert className="w-8 h-8" />
-            </div>
+            <LogoJoby tamano={64} prioridad className="mb-6 shadow-sm" />
             <h1 className="text-2xl font-bold text-gray-900 tracking-tight mb-2">Acceso Restringido</h1>
             <p className="text-gray-500 text-sm text-center">
               Panel Administrativo de Vinculación y Prácticas UT Chetumal.
@@ -68,7 +67,13 @@ export default function AdminLoginPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="password" className="text-gray-700">Clave de Seguridad</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="password" className="text-gray-700">Clave de Seguridad</Label>
+                {/* RN-ADM-02 (KAN-47): el correo del admin nuevo remite aquí si su enlace venció */}
+                <Link href="/recuperar-contrasena" className="text-xs font-medium text-emerald-700 hover:underline">
+                  ¿Olvidaste tu contraseña?
+                </Link>
+              </div>
               <Input
                 id="password"
                 name="password"

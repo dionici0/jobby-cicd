@@ -18,7 +18,7 @@ OTP email verification, QR/smartwatch device linking, and public shareable profi
   `getSession()` / `createSession()` in `@/lib/session`. Not NextAuth/Supabase/Firebase.
 - **UI**: shadcn/ui (new-york) + Radix + Tailwind v4 + `cva` + `cn()` (`@/lib/utils`); icons
   `lucide-react`; toasts `sonner`; dark mode via `next-themes`.
-- **Validation**: `zod` (+ `react-hook-form`). **Email**: Resend (`@/lib/mail`).
+- **Validation**: `zod` (+ `react-hook-form`). **Email**: ZeptoMail by API (`sendEmail` in `@/lib/mail`; escaped template in `@/lib/correo`); Resend by API is a temporary fallback when only `RESEND_API_KEY` is set (DEC-066).
 - **AI**: MiniMax / `@google/genai` from route handlers; usage logged to `prisma.aIUsageLog`.
 - **Language**: Spanish (UI copy + domain vocabulary + DB fields). Deploy: **Vercel**.
 - `@/` alias → `src/`. Commands: `npm run dev` (port 3000), `npm run build`, `npm run lint`.
@@ -47,9 +47,18 @@ working in an area. Index:
 | `lint.md` | ESLint (next), npm, `next build` type gate |
 | `tests.md` | Testing policy (no tooling yet) |
 | `git.md` | Conventional Commits, `main` + Vercel deploy |
+| `spec.md` | Business rules in `docs/spec/`: rule IDs, open questions, traceability, Jira |
 | `html-prototype.md`, `fidelity.md` | Converting `scratch/*.html` mockups to React |
 
 Start at `.claude/docs/rules/README.md` for the full index.
+
+## Business rules (spec)
+
+**`docs/spec/`** is the source of truth for *what* Joby must do (registration, companies, vacancies,
+applications, admin, notifications). Start at `docs/spec/README.md`. Rules have IDs (`RN-…`); pending
+decisions (`P-…`, marked ❓) must not be decided by the implementer — ask the user. Findings ready for
+tickets are in `docs/spec/hallazgos.md`; the MVP tickets (one per feature) are in `docs/spec/tickets.md`.
+Tickets live in Jira, project **KAN**. See `spec.md`.
 
 ## Workflow commands & templates
 
@@ -61,7 +70,14 @@ defer to the rules above and the real code when they conflict.
 ## Conventions
 
 - Never commit secrets; build absolute URLs from `NEXT_PUBLIC_APP_URL` / `VERCEL_*`, not hardcoded hosts.
+- Env vars are listed in `.env.example` (copy it to `.env`). `SESSION_SECRET`, `ENCRYPTION_KEY` (32 chars) and
+  `POSTULAR_INTENT_SECRET` are required: without them `next dev/build/start` stop (RN-CTA-15, `src/lib/env.ts`).
+  Feature switches live in `src/lib/interruptores.ts` (RN-GEN-01/02). Scheduled work goes in the daily task
+  `/api/cron/diaria` (`src/lib/tareaDiaria/`, `vercel.json`), not in new cron routes.
 - Reuse `@/components/ui`; add missing primitives with `npx shadcn@latest add <name>`.
-- Run `npm run lint` and `npm run build` before considering a change done; `npx prisma generate` after
-  schema changes.
+- Run `npm run lint` and `npm run build` before considering a change done.
+- Schema changes always go with a migration: `npx prisma migrate dev --name <cambio>` (it also runs
+  `prisma generate`). Never `prisma db push`; production migrations are applied by the PM with
+  `npx prisma migrate deploy` (KAN-26), following `docs/produccion.md` (`npm run produccion:revisar`,
+  `produccion:migrar`, `produccion:admin`, which read `.env.produccion`).
 - Commits: Conventional Commits, no AI attribution (see `git.md`).

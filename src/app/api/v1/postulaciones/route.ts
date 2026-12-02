@@ -3,6 +3,9 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 import { postularVacanteAction } from "@/actions/postulaciones";
+import { SELECT_EMPRESA_HISTORIAL, empresaEnHistorialParaApp } from "@/lib/cuentas/empresaEnHistorial";
+import { CAMPO_ACEPTA_TRAMITES_ESTADIA } from "@/lib/avisoEstadia";
+import { avisoEmpresaDePostulacion } from "@/lib/postulaciones/misPostulaciones";
 
 export const dynamic = "force-dynamic";
 
@@ -12,11 +15,14 @@ const postularSchema = z.object({
     // PDF en base64 (sin prefijo data:) cuando opcionCV === "nuevo" y no se usa multipart.
     cvBase64: z.string().optional(),
     cvNombre: z.string().optional(),
+    // RN-POS-16: en una vacante de estadía, la confirmación de los trámites en Vinculación.
+    aceptaTramitesEstadia: z.boolean({ error: "aceptaTramitesEstadia debe ser true o false." }).optional(),
 });
 
 /**
  * GET /api/v1/postulaciones — Mis postulaciones del estudiante (móvil).
- * Requiere: Authorization: Bearer <token>, rol ESTUDIANTE.
+ * Requiere: Authorization: Bearer <token>, rol ESTUDIANTE. `avisoEmpresa` es el aviso neutro de RN-EMP-17 cuando la
+ * empresa está en correcciones, en revisión o suspendida; si no, null.
  */
 export async function GET(request: Request) {
     try {
@@ -30,14 +36,12 @@ export async function GET(request: Request) {
             select: {
                 id: true,
                 rol: true,
-                activo: true,
-                verifiedAt: true,
-                deletedAt: true,
+                estadoCuenta: true,
                 estudiante: { select: { id: true } },
             },
         });
 
-        if (!usuario || !usuario.activo || usuario.deletedAt || usuario.rol !== "ESTUDIANTE" || !usuario.estudiante) {
+        if (!usuario || usuario.estadoCuenta !== "ACTIVA" || usuario.rol !== "ESTUDIANTE" || !usuario.estudiante) {
             return NextResponse.json({ error: "No autorizado" }, { status: 403 });
         }
 
@@ -57,13 +61,7 @@ export async function GET(request: Request) {
                         sueldo_max: true,
                         fecha_limite: true,
                         estatus: true,
-                        empresa: {
-                            select: {
-                                id: true,
-                                nombre_comercial: true,
-                                logo_url: true,
-                            },
-                        },
+                        empresa: { select: SELECT_EMPRESA_HISTORIAL },
                     },
                 },
             },
@@ -76,6 +74,8 @@ export async function GET(request: Request) {
                 estatus: p.estatus,
                 editableHasta: p.editableHasta.toISOString(),
                 createdAt: p.createdAt.toISOString(),
+                // RN-EMP-17 (DEC-064): el mismo aviso neutro que en la web, o null
+                avisoEmpresa: p.vacante ? avisoEmpresaDePostulacion(p.estatus, p.vacante.empresa) : null,
                 vacante: p.vacante
                     ? {
                         id: p.vacante.id,
@@ -88,7 +88,7 @@ export async function GET(request: Request) {
                         sueldo_max: p.vacante.sueldo_max,
                         fecha_limite: p.vacante.fecha_limite?.toISOString() ?? null,
                         estatus: p.vacante.estatus,
-                        empresa: p.vacante.empresa,
+                        empresa: empresaEnHistorialParaApp(p.vacante.empresa),
                     }
                     : null,
             })),
@@ -102,9 +102,9 @@ export async function GET(request: Request) {
 /**
  * POST /api/v1/postulaciones — Postularse a una vacante (móvil).
  * Acepta JSON { vacanteId, opcionCV, cvBase64? } o multipart FormData
- * (vacanteId, opcionCV, nuevo_cv: File). Delega en postularVacanteAction,
- * por lo que aplican las mismas reglas web: perfil 100%, estatus académico,
- * vacante visible y gracia de edición de 5 minutos.
+ * (vacanteId, opcionCV, nuevo_cv: File, aceptaTramitesEstadia: "true"). Delega en postularVacanteAction,
+ * por lo que aplican las mismas reglas web: los requisitos del perfil (RN-POS-02), la casilla de los
+ * trámites en una estadía (RN-POS-16), vacante visible y gracia de edición de 5 minutos.
  */
 export async function POST(request: Request) {
     try {
@@ -121,8 +121,11 @@ export async function POST(request: Request) {
             const vacanteId = incoming.get("vacanteId");
             const opcionCV = incoming.get("opcionCV");
             const nuevoCv = incoming.get("nuevo_cv");
+            const aceptaTramites = incoming.get(CAMPO_ACEPTA_TRAMITES_ESTADIA);
             if (vacanteId !== null) formData.set("vacanteId", String(vacanteId));
             if (opcionCV !== null) formData.set("opcionCV", String(opcionCV));
+            // "true" o "on" (lo que manda una casilla de formulario)
+            if (aceptaTramites === "true" || aceptaTramites === "on") formData.set(CAMPO_ACEPTA_TRAMITES_ESTADIA, "true");
             if (nuevoCv instanceof File && nuevoCv.size > 0) formData.set("nuevo_cv", nuevoCv);
         } else {
             const body = await request.json().catch(() => null);
@@ -133,9 +136,10 @@ export async function POST(request: Request) {
                     { status: 400 }
                 );
             }
-            const { vacanteId, opcionCV, cvBase64, cvNombre } = parsed.data;
+            const { vacanteId, opcionCV, cvBase64, cvNombre, aceptaTramitesEstadia } = parsed.data;
             formData.set("vacanteId", String(vacanteId));
             formData.set("opcionCV", opcionCV);
+            if (aceptaTramitesEstadia) formData.set(CAMPO_ACEPTA_TRAMITES_ESTADIA, "true");
 
             if (opcionCV === "nuevo") {
                 if (!cvBase64) {

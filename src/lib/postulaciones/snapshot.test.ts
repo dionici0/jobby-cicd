@@ -5,6 +5,7 @@ import {
     construirSnapshotVacante,
     leerSnapshotPerfil,
     leerSnapshotVacante,
+    resumenCandidato,
     type EstudianteParaSnapshot,
     type VacanteParaSnapshot,
 } from "./snapshot";
@@ -15,13 +16,13 @@ function estudianteFixture(): EstudianteParaSnapshot {
     return {
         id: 3, usuarioId: 7, universidadId: 1, carreraId: 2,
         nombre: "Ana", apellidoPaterno: "Perez", apellidoMaterno: null,
-        matricula: "20260003", foto_perfil_url: null, estado: null, municipio: "",
+        matricula: "20260003", foto_perfil_url: null, estado: null, municipio: "", telefono: "983 123 4567",
         tipos_contrato: [], reubicacion: "NO_DISPONIBLE", bio: "",
         estatus_academico: "ACTIVO", periodo_academico: null,
-        habilidades: [], idiomas: [], enlaces: null, cv_url: null,
+        habilidades: [], idiomas: [], enlaces: null, cvArchivoId: null,
         perfil_completado_at: null, perfil_publico: false,
         compartir_experiencia: false, compartir_proyectos: false,
-        compartir_habilidades: false, compartir_idiomas: false, compartir_educacion: false,
+        compartir_habilidades: false, compartir_idiomas: false, compartir_educacion: false, compartir_cv: false,
         cambio_carrera_usado: false, nombre_modificado_at: null,
         createdAt: FECHA, updatedAt: FECHA,
         universidad: { id: 1, nombre: "Universidad historica", siglas: "UH", tipo_periodo: "CUATRIMESTRE" },
@@ -46,13 +47,17 @@ function vacanteFixture(): VacanteParaSnapshot {
             nombre: "Reclutadora", apellidoPaterno: "Perez", apellidoMaterno: null,
             cargo_contacto: "RRHH", telefono_contacto: null,
             contactoAutorizado: true, contactoAutorizadoAt: FECHA,
-            fotos_empresa: [], estatus_verificacion: "APROBADA", motivo_rechazo: null,
+            fotos_empresa: [], estatus_verificacion: "APROBADA", motivo_rechazo: null, primeraAprobacionAt: null, estatusAntesDeSuspension: null, suspendidaAt: null, solicitudEnviadaAt: null, resumenPostulacionesHasta: null,
             createdAt: FECHA, updatedAt: FECHA,
         },
     };
 }
 
 describe("snapshots persistidos", () => {
+    it("RN-POS-15 la copia del perfil no guarda el teléfono (la empresa lo lee de la cuenta solo al seleccionar)", () => {
+        expect(JSON.stringify(construirSnapshotPerfil(estudianteFixture()))).not.toContain("983 123 4567");
+    });
+
     it("mantiene null, cadenas y listas vacias sin inventar datos", () => {
         const snapshot = construirSnapshotPerfil(estudianteFixture());
         const persistible: Prisma.InputJsonValue = snapshot;
@@ -192,5 +197,18 @@ describe("snapshots persistidos", () => {
         expect(snapshot).toMatchObject({ titulo: "", empresaNombre: "", empresaLogo: "", municipio: "", estado: null, sueldo_min: 0, sueldo_max: null });
         expect(leerSnapshotVacante({ ...snapshot, sueldo_min: "0" })).toBeNull();
         expect(leerSnapshotVacante(null)).toBeNull();
+    });
+});
+
+describe("resumen de la copia para la lista de candidatos (RN-POS-05)", () => {
+    it("RN-POS-05 de una copia V2 solo toma el nombre, la biografía y las habilidades", () => {
+        const snapshot = construirSnapshotPerfil({ ...estudianteFixture(), bio: "Bio", habilidades: ["React"], idiomas: ["Inglés"] });
+        expect(resumenCandidato(snapshot)).toEqual({ nombre: "Ana Perez", bio: "Bio", habilidades: ["React"] });
+    });
+
+    it("RN-POS-05 una copia V1 no trae nombre; una inválida o vacía queda sin datos", () => {
+        expect(resumenCandidato({ bio: "Bio V1", habilidades: ["SQL"], idiomas: [] })).toEqual({ nombre: null, bio: "Bio V1", habilidades: ["SQL"] });
+        expect(resumenCandidato({ bio: {}, habilidades: [42] })).toEqual({ nombre: null, bio: null, habilidades: [] });
+        expect(resumenCandidato(null)).toEqual({ nombre: null, bio: null, habilidades: [] });
     });
 });

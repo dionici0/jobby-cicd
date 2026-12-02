@@ -14,9 +14,11 @@ interface ProfileHeaderEditorProps {
         estatus_verificacion: EstatusEmpresa;
     };
     editable: boolean;
+    /** DEC-017: la empresa aprobada cambia su logo, pero no lo quita. */
+    puedeQuitarLogo?: boolean;
 }
 
-export default function ProfileHeaderEditor({ empresa, editable }: ProfileHeaderEditorProps) {
+export default function ProfileHeaderEditor({ empresa, editable, puedeQuitarLogo = true }: ProfileHeaderEditorProps) {
     // Estilos de estatus
     const estatusStyles: Record<EstatusEmpresa, { bg: string; text: string; label: string; dot: string }> = {
         SIN_ENVIAR: { bg: "bg-gray-50 border-gray-200", text: "text-gray-600", label: "Perfil sin enviar", dot: "bg-gray-300" },
@@ -43,6 +45,7 @@ export default function ProfileHeaderEditor({ empresa, editable }: ProfileHeader
                             logoActualUrl={empresa.logo_url} 
                             iniciales={empresa.nombre_comercial.charAt(0)} 
                             editable={editable}
+                            puedeQuitar={puedeQuitarLogo}
                         />
                         <div className={`absolute -bottom-1 -right-1 w-6 h-6 border-4 border-white rounded-full z-10 ${estatus.dot}`}></div>
                     </div>

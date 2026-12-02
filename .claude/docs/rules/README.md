@@ -2,7 +2,7 @@
 
 Rules for **Joby / bolsa-trabajo** — a **Next.js 16 (App Router) + React 19 + TypeScript** job
 board for UT Chetumal, with **Prisma** (PostgreSQL), **server actions**, custom **cookie/JWT auth**
-(`jose` + `bcryptjs`), **shadcn/ui + Radix + Tailwind v4**, **Resend** email, and AI features
+(`jose` + `bcryptjs`), **shadcn/ui + Radix + Tailwind v4**, **ZeptoMail** email, and AI features
 (CV assistant/optimizer). Deployed on **Vercel**. Package manager is **npm**.
 
 Rules load on demand — the `inject-rules.sh` hook injects the path-matched set on edit/write.
@@ -14,6 +14,7 @@ Rules load on demand — the `inject-rules.sh` hook injects the path-matched set
 | `git.md` | Conventional Commits, atomic commits, staging, authorship; branch flow (feature → `develop` → `main`); Vercel deploy model (`main` → prod) |
 | `lint.md` | ESLint flat config (`eslint-config-next`), **npm**, React Compiler, `next build` as type gate |
 | `tests.md` | **Vitest + Testing Library installed** (unit/component); no Playwright/CI gate yet; testing policy + conventions |
+| `spec.md` | **Business rules live in `docs/spec/`** (IDs `RN-`/`P-`/`HZ-`/`DEC-`); never decide a ❓ rule; tests carry the rule ID; tickets in Jira KAN |
 
 ## Architecture & data
 | Rule | Scope |

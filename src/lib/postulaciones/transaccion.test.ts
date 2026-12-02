@@ -1,4 +1,4 @@
-import { Prisma, RolUsuario, type AsignacionPlaza, type Postulacion, type User } from "@prisma/client";
+import { Prisma, RolUsuario, type Postulacion, type User } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Operacion = (tx: Prisma.TransactionClient) => Promise<unknown>;
@@ -16,8 +16,6 @@ const mocks = await vi.hoisted(async () => {
         user: vi.spyOn(tx.user, "findUnique"),
         vacante: vi.spyOn(tx.vacante, "findUnique"),
         postulacion: vi.spyOn(tx.postulacion, "findUnique"),
-        asignacion: vi.spyOn(tx.asignacionPlaza, "findUnique"),
-        count: vi.spyOn(tx.asignacionPlaza, "count"),
         write: vi.spyOn(tx.postulacion, "updateMany"),
     };
 });
@@ -26,15 +24,15 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: mocks.transaction } }))
 vi.mock("@/lib/session", () => ({ getSession: mocks.session }));
 
 import {
-    bloquearAsignacion, bloquearCuentaActor, bloquearPostulacion, bloquearVacante,
-    contarOcupacionVigente, ejecutarTransaccionSeleccion, ErrorProcesoSeleccion,
+    bloquearCuentaActor, bloquearPostulacion, bloquearVacante, ejecutarTransaccionSeleccion, ErrorProcesoSeleccion,
+    esAbortoRecuperable,
 } from "./transaccion";
 
 const ahora = new Date("2026-10-04T12:00:00Z");
 const usuario: User & Awaited<ReturnType<typeof bloquearCuentaActor>> = {
-    id: 7, correo: "actor@example.test", password_hash: "unused", rol: "EMPRESA", activo: true,
+    id: 7, correo: "actor@example.test", password_hash: "unused", rol: "EMPRESA", estadoCuenta: "ACTIVA" as const, estadoCuentaAt: new Date("2026-01-01T00:00:00Z"), estadoCuentaMotivo: null, estadoCuentaPorId: null, sesionVersion: 0,
     deletedAt: null, verifiedAt: ahora, otpCode: null, otpExpiresAt: null, ultimo_reenvio_at: null,
-    intentos_reenvio: 0, scheduledDeletionAt: null, aceptaTerminos: true,
+    intentos_reenvio: 0, intentos_otp_fallidos: 0, scheduledDeletionAt: null, aceptaTerminos: true,
     terminosAceptadosAt: ahora, aceptaNotificacionesEmpleo: false, createdAt: ahora, updatedAt: ahora,
     empresa: { id: 20 }, estudiante: null, admin: null,
 };
@@ -50,18 +48,14 @@ const vacante: NonNullable<Awaited<ReturnType<typeof bloquearVacante>>> = {
         estado: null, municipio: null, nombre: "Reclutador", apellidoPaterno: "Perez",
         apellidoMaterno: null, cargo_contacto: "RRHH", telefono_contacto: null,
         contactoAutorizado: true, contactoAutorizadoAt: ahora, fotos_empresa: [],
-        estatus_verificacion: "APROBADA", motivo_rechazo: null, createdAt: ahora, updatedAt: ahora,
+        estatus_verificacion: "APROBADA", motivo_rechazo: null, primeraAprobacionAt: null, estatusAntesDeSuspension: null, suspendidaAt: null, solicitudEnviadaAt: null, resumenPostulacionesHasta: null, createdAt: ahora, updatedAt: ahora,
     },
 };
 const postulacion: Postulacion = {
     id: 30, vacanteId: 10, estudianteId: 40, estatus: "ACEPTADA", editableHasta: ahora,
     version: 1, primeraVistaAt: ahora, resueltaAt: ahora, canceladaAt: null,
-    cv_url_snapshot: null, perfil_snapshot: null, vacante_snapshot: null,
+    cvArchivoId: null, perfil_snapshot: null, vacante_snapshot: null,
     motivoResolucion: null, createdAt: ahora, updatedAt: ahora,
-};
-const asignacion: AsignacionPlaza = {
-    id: 50, vacanteId: 10, postulacionId: 30, estatus: "RESERVADA", expiraAt: ahora,
-    respondidaAt: null, version: 1, createdAt: ahora, updatedAt: ahora,
 };
 
 function errorPrisma(code: string, sqlCode?: string) {
@@ -79,8 +73,6 @@ beforeEach(() => {
     mocks.user.mockResolvedValue(usuario);
     mocks.vacante.mockResolvedValue(vacante);
     mocks.postulacion.mockResolvedValue(postulacion);
-    mocks.asignacion.mockResolvedValue(asignacion);
-    mocks.count.mockResolvedValue(2);
     mocks.write.mockResolvedValue({ count: 1 });
 });
 afterEach(() => vi.useRealTimers());
@@ -160,6 +152,35 @@ describe("ejecutarTransaccionSeleccion", () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("HZ-104 reintenta el interbloqueo que Prisma entrega sin código (dentro de un create)", async () => {
+        const interbloqueo = new Prisma.PrismaClientUnknownRequestError(
+            'Invalid `prisma.notificacion.create()` invocation: Error occurred during query execution: ConnectorError(ConnectorError { kind: QueryError(PostgresError { code: "40P01", message: "deadlock detected" }) })',
+            { clientVersion: "6.19.2" },
+        );
+        let intentos = 0;
+        mocks.transaction.mockImplementation(async (operacion) => {
+            const resultado = await operacion(mocks.tx);
+            if (++intentos < 2) throw interbloqueo;
+            return resultado;
+        });
+        const operacion = vi.fn(async () => "confirmado");
+
+        const comprobacion = expect(ejecutarTransaccionSeleccion(operacion)).resolves.toBe("confirmado");
+        await vi.runAllTimersAsync();
+        await comprobacion;
+        expect(operacion).toHaveBeenCalledTimes(2);
+    });
+
+    it("HZ-104 reconoce los abortos recuperables por su código, venga como venga", () => {
+        expect(esAbortoRecuperable(errorPrisma("P2034"))).toBe(true);
+        expect(esAbortoRecuperable(errorPrisma("P2010", "40001"))).toBe(true);
+        expect(esAbortoRecuperable(new Prisma.PrismaClientUnknownRequestError('PostgresError { code: "40001", message: "could not serialize access" }', { clientVersion: "6" }))).toBe(true);
+        expect(esAbortoRecuperable(new Prisma.PrismaClientUnknownRequestError('PostgresError { code: "23505", message: "duplicate key" }', { clientVersion: "6" }))).toBe(false);
+        expect(esAbortoRecuperable(new Error("40P01"))).toBe(false);
+        // Un dato del usuario que se parezca al código no cuenta: solo el `code` del error de PostgreSQL
+        expect(esAbortoRecuperable(new Prisma.PrismaClientUnknownRequestError('PostgresError { code: "23505", detail: "Key (folio)=(40001) already exists." }', { clientVersion: "6" }))).toBe(false);
+    });
+
     it.each([
         new ErrorProcesoSeleccion("Capacidad agotada"), errorPrisma("P2002"),
         errorPrisma("P2010", "23505"), errorPrisma("P2010"),
@@ -174,11 +195,9 @@ describe("ejecutarTransaccionSeleccion", () => {
 });
 
 describe("bloqueos del protocolo", () => {
-    it.each(["postulacion", "asignacion"])("bloquea actor y ruta de %s en orden antes de leer permisos y estado", async (ruta) => {
+    it("bloquea actor y ruta de la postulación en orden antes de leer permisos y estado", async () => {
         const actor = await bloquearCuentaActor(mocks.tx, { usuarioId: 7, rol: "EMPRESA" });
-        const resultado = ruta === "asignacion"
-            ? await bloquearAsignacion(mocks.tx, 50)
-            : await bloquearPostulacion(mocks.tx, 30);
+        const resultado = await bloquearPostulacion(mocks.tx, 30);
         const leerEstado = vi.fn(async () => ({ estatus: "ACEPTADA" }));
         await leerEstado();
 
@@ -190,7 +209,6 @@ describe("bloqueos del protocolo", () => {
             { sql: 'SELECT id FROM "Empresa" WHERE id = ? FOR UPDATE', parametros: [20] },
             { sql: 'SELECT id FROM "Vacante" WHERE id = ? FOR UPDATE', parametros: [10] },
             { sql: 'SELECT id FROM "Postulacion" WHERE id = ? FOR UPDATE', parametros: [30] },
-            ...(ruta === "asignacion" ? [{ sql: 'SELECT id FROM "AsignacionPlaza" WHERE id = ? FOR UPDATE', parametros: [50] }] : []),
         ]);
         expect(mocks.query.mock.invocationCallOrder[0]).toBeLessThan(mocks.user.mock.invocationCallOrder[0]);
         expect(mocks.user.mock.invocationCallOrder[0]).toBeLessThan(mocks.postulacion.mock.invocationCallOrder[0]);
@@ -201,56 +219,41 @@ describe("bloqueos del protocolo", () => {
         expect(mocks.query.mock.invocationCallOrder[2]).toBeLessThan(mocks.vacante.mock.invocationCallOrder[1]);
         expect(mocks.vacante.mock.invocationCallOrder[1]).toBeLessThan(mocks.query.mock.invocationCallOrder[3]);
         expect(mocks.query.mock.invocationCallOrder.at(-1)).toBeLessThan(leerEstado.mock.invocationCallOrder[0]);
-        if (ruta === "asignacion") {
-            expect(mocks.asignacion).toHaveBeenCalledExactlyOnceWith({ where: { id: 50 }, select: { postulacionId: true } });
-            expect(mocks.user.mock.invocationCallOrder[0]).toBeLessThan(mocks.asignacion.mock.invocationCallOrder[0]);
-            expect(mocks.asignacion.mock.invocationCallOrder[0]).toBeLessThan(mocks.postulacion.mock.invocationCallOrder[0]);
-        } else {
-            expect(mocks.asignacion).not.toHaveBeenCalled();
-        }
     });
 
-    it("retorna null sin bloqueos cuando falta la asignacion", async () => {
-        mocks.asignacion.mockResolvedValue(null);
-        expect(await bloquearAsignacion(mocks.tx, 50)).toBeNull();
-        expect(mocks.postulacion).not.toHaveBeenCalled();
-        expect(mocks.vacante).not.toHaveBeenCalled();
-        expect(mocks.query).not.toHaveBeenCalled();
-    });
-
-    it.each(["postulacion", "asignacion"])("retorna null sin bloqueos cuando falta la postulacion de %s", async (ruta) => {
+    it("retorna null sin bloqueos cuando falta la postulación", async () => {
         mocks.postulacion.mockResolvedValue(null);
-        expect(await (ruta === "asignacion" ? bloquearAsignacion(mocks.tx, 50) : bloquearPostulacion(mocks.tx, 30))).toBeNull();
+        expect(await bloquearPostulacion(mocks.tx, 30)).toBeNull();
         expect(mocks.vacante).not.toHaveBeenCalled();
         expect(mocks.query).not.toHaveBeenCalled();
     });
 
-    it.each(["postulacion", "asignacion"])("no bloquea descendientes si falta la ruta de vacante de %s", async (ruta) => {
+    it("no bloquea descendientes si falta la ruta de vacante", async () => {
         mocks.vacante.mockResolvedValue(null);
-        expect(await (ruta === "asignacion" ? bloquearAsignacion(mocks.tx, 50) : bloquearPostulacion(mocks.tx, 30))).toBeNull();
+        expect(await bloquearPostulacion(mocks.tx, 30)).toBeNull();
         expect(mocks.vacante).toHaveBeenCalledOnce();
         expect(mocks.query).not.toHaveBeenCalled();
     });
 
-    it.each(["postulacion", "asignacion"])("no bloquea descendientes si desaparece la vacante bloqueada de %s", async (ruta) => {
+    it("no bloquea descendientes si desaparece la vacante bloqueada", async () => {
         mocks.vacante.mockResolvedValueOnce(vacante).mockResolvedValueOnce(null);
-        expect(await (ruta === "asignacion" ? bloquearAsignacion(mocks.tx, 50) : bloquearPostulacion(mocks.tx, 30))).toBeNull();
+        expect(await bloquearPostulacion(mocks.tx, 30)).toBeNull();
         expect(mocks.query).toHaveBeenCalledTimes(2);
     });
 });
 
 describe("bloquearCuentaActor", () => {
     it.each([
-        ["ausente", null], ["inactiva", { ...usuario, activo: false }],
-        ["eliminada", { ...usuario, deletedAt: ahora }],
+        ["ausente", null], ["inactiva", { ...usuario, estadoCuenta: "DESACTIVADA" as const }],
+        ["eliminada", { ...usuario, estadoCuenta: "BAJA_SOLICITADA" as const }],
         ["rol cambiado", { ...usuario, rol: RolUsuario.ESTUDIANTE }],
-        ["sin verificar", { ...usuario, verifiedAt: null }],
+        ["sin verificar", { ...usuario, verifiedAt: null, estadoCuenta: "PENDIENTE" as const }],
     ])("deniega la cuenta fresca %s antes de bloqueos de dominio o callback de estado", async (_caso, fresca) => {
         mocks.user.mockResolvedValue(fresca);
         const estado = vi.fn(async () => "estado");
         const operacion = vi.fn(async (tx: Prisma.TransactionClient) => {
             await bloquearCuentaActor(tx, { usuarioId: 7, rol: "EMPRESA" });
-            await bloquearAsignacion(tx, 50);
+            await bloquearPostulacion(tx, 30);
             return estado();
         });
 
@@ -259,7 +262,6 @@ describe("bloquearCuentaActor", () => {
         expect(mocks.transaction).toHaveBeenCalledOnce();
         expect(mocks.query).toHaveBeenCalledOnce();
         expect(mocks.query.mock.invocationCallOrder[0]).toBeLessThan(mocks.user.mock.invocationCallOrder[0]);
-        expect(mocks.asignacion).not.toHaveBeenCalled();
         expect(mocks.postulacion).not.toHaveBeenCalled();
         expect(mocks.vacante).not.toHaveBeenCalled();
         expect(estado).not.toHaveBeenCalled();
@@ -271,7 +273,7 @@ describe("bloquearCuentaActor", () => {
         expect(mocks.user).toHaveBeenCalledExactlyOnceWith({
             where: { id: 7 },
             select: {
-                id: true, rol: true, activo: true, deletedAt: true, verifiedAt: true,
+                id: true, rol: true, estadoCuenta: true, deletedAt: true, verifiedAt: true,
                 empresa: { select: { id: true } }, estudiante: { select: { id: true } },
                 admin: { select: { id: true, esSuperAdmin: true } },
             },
@@ -280,32 +282,16 @@ describe("bloquearCuentaActor", () => {
     });
 
     it("permite omitir solo la verificacion de una cuenta activa con rol correcto", async () => {
-        const fresca = { ...usuario, verifiedAt: null };
+        const fresca = { ...usuario, verifiedAt: null, estadoCuenta: "PENDIENTE" as const };
         mocks.user.mockResolvedValue(fresca);
         expect(await bloquearCuentaActor(mocks.tx, { usuarioId: 7, rol: "EMPRESA", exigirVerificado: false })).toBe(fresca);
     });
 
     it.each([
-        { ...usuario, activo: false }, { ...usuario, deletedAt: ahora },
+        { ...usuario, estadoCuenta: "DESACTIVADA" as const }, { ...usuario, estadoCuenta: "BAJA_SOLICITADA" as const },
         { ...usuario, rol: RolUsuario.ADMIN },
     ])("el optout de verificacion no omite actividad, borrado ni rol", async (fresca) => {
         mocks.user.mockResolvedValue({ ...fresca, verifiedAt: null });
         await expect(bloquearCuentaActor(mocks.tx, { usuarioId: 7, rol: "EMPRESA", exigirVerificado: false })).rejects.toBeInstanceOf(ErrorProcesoSeleccion);
-    });
-});
-
-describe("contarOcupacionVigente", () => {
-    it("cuenta exactamente CONFIRMADA y RESERVADA con expiraAt estrictamente posterior al ahora suministrado", async () => {
-        const instante = new Date("2026-10-04T12:34:56Z");
-        expect(await contarOcupacionVigente(mocks.tx, 10, instante)).toBe(2);
-        expect(mocks.count).toHaveBeenCalledExactlyOnceWith({ where: {
-            vacanteId: 10,
-            OR: [{ estatus: "CONFIRMADA" }, { estatus: "RESERVADA", expiraAt: { gt: instante } }],
-        } });
-        const ramas = mocks.count.mock.calls[0][0]?.where?.OR;
-        const expiracion = Array.isArray(ramas) ? ramas[1]?.expiraAt : undefined;
-        expect(expiracion && typeof expiracion === "object" && "gt" in expiracion && expiracion.gt).toBe(instante);
-        expect(mocks.query).not.toHaveBeenCalled();
-        expect(mocks.write).not.toHaveBeenCalled();
     });
 });

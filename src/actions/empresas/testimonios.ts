@@ -3,6 +3,15 @@
 import { prisma } from "@/lib/prisma";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { revalidatePath } from "next/cache";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
+import { encodeId } from "@/lib/hash";
+import {
+    AVISO_CUENTA_NO_DISPONIBLE,
+    EMPRESA_VISIBLE,
+    ESTUDIANTE_VISIBLE,
+    SELECT_VISIBILIDAD_EMPRESA,
+    empresaVisible,
+} from "@/lib/cuentas/visibilidad";
 
 async function getCatalogoFrasesSafe(filter?: { activo?: boolean; id?: { in: string[] } }): Promise<Array<{ id: string; texto: string; polaridad: any; activo: boolean }>> {
     try {
@@ -37,6 +46,8 @@ async function getCatalogoFrasesSafe(filter?: { activo?: boolean; id?: { in: str
 }
 
 export async function obtenerCatalogoFrasesAction() {
+    // DEC-085: con el interruptor apagado no se consulta nada
+    if (!estaEncendido("testimonios")) return { success: false, error: MENSAJE_FUNCION_APAGADA, frases: [] };
     try {
         const frases = await getCatalogoFrasesSafe();
         return { success: true, frases };
@@ -46,6 +57,7 @@ export async function obtenerCatalogoFrasesAction() {
 }
 
 export async function obtenerMiTestimonioParaEmpresaAction(empresaId: number) {
+    if (!estaEncendido("testimonios")) return { success: false, testimonio: null };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, testimonio: null };
@@ -72,6 +84,12 @@ export async function crearTestimonioEstadiaAction(input: {
     tagsSeleccionados: string[];
     esAnonimo?: boolean;
 }) {
+    // DEC-085: con el interruptor apagado no se aceptan testimonios nuevos. DEC-090: se evalúa una estadía acreditada,
+    // así que también piden las acreditaciones
+    if (!estaEncendido("testimonios") || !estaEncendido("acreditaciones")) {
+        return { success: false, error: MENSAJE_FUNCION_APAGADA };
+    }
+
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "Solo los estudiantes pueden emitir evaluaciones de estadías." };
@@ -79,7 +97,7 @@ export async function crearTestimonioEstadiaAction(input: {
 
     const experiencia = await prisma.experienciaEstudiante.findUnique({
         where: { id: input.experienciaId },
-        include: { empresa: true }
+        include: { empresa: { include: { usuario: SELECT_VISIBILIDAD_EMPRESA.usuario } } }
     });
 
     if (!experiencia) {
@@ -104,6 +122,11 @@ export async function crearTestimonioEstadiaAction(input: {
             success: false,
             error: "La empresa asociada no cuenta con un perfil registrado en Joby para recibir evaluaciones públicas."
         };
+    }
+
+    // RN-GEN-05: no se evalúa a una empresa que ya no se muestra (inactiva o sin aprobar).
+    if (!empresaVisible(experiencia.empresa)) {
+        return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
     }
 
     // Validar calificaciones 1 a 5
@@ -184,7 +207,7 @@ export async function crearTestimonioEstadiaAction(input: {
         testimonioId = creado.id;
     }
 
-    revalidatePath(`/perfil-publico-empresa/${experiencia.empresaId}`);
+    revalidatePath(`/perfil-publico-empresa/${encodeId(experiencia.empresaId)}`);
     revalidatePath("/perfil");
 
     return {
@@ -194,14 +217,33 @@ export async function crearTestimonioEstadiaAction(input: {
     };
 }
 
+const SIN_TESTIMONIOS = {
+    success: true,
+    testimonios: [],
+    estadisticas: {
+        total: 0,
+        promedioGeneral: 0,
+        promedioAprendizaje: 0,
+        promedioTutor: 0,
+        promedioAmbiente: 0,
+        promedioApoyos: 0,
+        porcentajeRecomienda: 0
+    }
+};
+
 export async function obtenerTestimoniosEmpresaAction(empresaId: number) {
+    // DEC-085: con el interruptor apagado no se muestra ningún testimonio
+    if (!estaEncendido("testimonios")) return SIN_TESTIMONIOS;
+
     const [testimonios, catalogo] = await Promise.all([
         prisma.testimonioEmpresa.findMany({
             where: {
                 empresaId,
                 publicado: true,
                 ocultoPorModeracion: false,
-                archivadoEn: null
+                archivadoEn: null,
+                // RN-GEN-05: el testimonio de un estudiante que ya no se muestra se oculta (también si es anónimo).
+                estudiante: ESTUDIANTE_VISIBLE
             },
             orderBy: { createdAt: "desc" },
             include: {
@@ -228,21 +270,7 @@ export async function obtenerTestimoniosEmpresaAction(empresaId: number) {
     const mapaFrases = new Map(catalogo.map(f => [f.id, { id: f.id, texto: f.texto, polaridad: f.polaridad }]));
 
     const total = testimonios.length;
-    if (total === 0) {
-        return {
-            success: true,
-            testimonios: [],
-            estadisticas: {
-                total: 0,
-                promedioGeneral: 0,
-                promedioAprendizaje: 0,
-                promedioTutor: 0,
-                promedioAmbiente: 0,
-                promedioApoyos: 0,
-                porcentajeRecomienda: 0
-            }
-        };
-    }
+    if (total === 0) return SIN_TESTIMONIOS;
 
     const sumAprendizaje = testimonios.reduce((acc, t) => acc + t.calidadAprendizaje, 0);
     const sumTutor = testimonios.reduce((acc, t) => acc + t.apoyoTutorEmpresarial, 0);
@@ -299,6 +327,7 @@ export async function obtenerTestimoniosEmpresaAction(empresaId: number) {
 }
 
 export async function obtenerMisExperienciasParaEvaluarAction() {
+    if (!estaEncendido("testimonios")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "No autenticado." };
@@ -309,7 +338,9 @@ export async function obtenerMisExperienciasParaEvaluarAction() {
         where: {
             estudianteId: usuario.estudiante.id,
             estatusConfirmacion: { in: estatusValidos as any },
-            empresaId: { not: null }
+            empresaId: { not: null },
+            // RN-GEN-05: no se ofrece evaluar a una empresa que ya no se muestra.
+            empresa: EMPRESA_VISIBLE
         },
         include: {
             empresa: {

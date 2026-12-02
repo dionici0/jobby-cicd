@@ -1,52 +1,31 @@
 import { PrismaClient } from '@prisma/client'
-import bcrypt from 'bcryptjs'
+import { crearSuperAdminDesdeEntorno } from './superAdmin'
+
+// Crea el primer superadmin (DEC-048). Necesita ADMIN_EMAIL y ADMIN_PASSWORD: sin ellas se detiene
+// sin crear nada. La contraseña nunca se muestra.
+// Uso: npx tsx --env-file=.env src/scripts/seed-admin.ts (o con las variables ya en la terminal).
 
 const prisma = new PrismaClient()
 
 async function main() {
-  const adminEmail = process.env.ADMIN_EMAIL || 'admin@utchetumal.edu.mx'
-  const adminPassword = process.env.ADMIN_PASSWORD || 'AdminUtch2026'
+  const { correo, creado } = await crearSuperAdminDesdeEntorno(prisma)
 
-  console.log(`Verificando existencia de Admin: ${adminEmail}`)
-
-  const existingAdmin = await prisma.user.findUnique({
-    where: { correo: adminEmail }
-  })
-
-  if (existingAdmin) {
-    console.log('El SuperAdministrador ya existe en la base de datos.')
+  if (!creado) {
+    console.log(`El SuperAdministrador ${correo} ya existe en la base de datos. No se cambió nada.`)
     return
   }
 
-  const hashedPassword = await bcrypt.hash(adminPassword, 10)
-
-  // Creamos el user y de una vez el Admin pero sin datos personales, 
-  // para forzar el flujo de completar perfil.
-  const newUser = await prisma.user.create({
-    data: {
-      correo: adminEmail,
-      password_hash: hashedPassword,
-      rol: 'ADMIN',
-      admin: {
-        create: {
-          nombre: '',
-          apellidoPaterno: '',
-          esSuperAdmin: true,
-        }
-      }
-    }
-  })
-
   console.log('✅ SuperAdministrador creado exitosamente.')
-  console.log(`Email: ${adminEmail}`)
-  console.log(`Contraseña: ${adminPassword}`)
-  console.log(`Por favor, inicia sesión para completar el perfil.`)
+  console.log(`Email: ${correo}`)
+  console.log('Contraseña: la de ADMIN_PASSWORD (no se muestra).')
+  console.log('Por favor, inicia sesión para completar el perfil.')
 }
 
 main()
-  .catch(e => {
-    console.error(e)
-    process.exit(1)
+  .catch((e) => {
+    console.error(e instanceof Error ? e.message : e)
+    console.error('No se creó ningún administrador.')
+    process.exitCode = 1
   })
   .finally(async () => {
     await prisma.$disconnect()

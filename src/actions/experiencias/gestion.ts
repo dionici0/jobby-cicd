@@ -5,6 +5,7 @@ import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { obtenerOCrearPerfilComunidad } from "@/actions/comunidad/helpers";
 import { revalidatePath } from "next/cache";
 import { TipoExperiencia } from "@prisma/client";
+import { SELECT_EMPRESA_HISTORIAL, empresaEnHistorial } from "@/lib/cuentas/empresaEnHistorial";
 
 export interface CrearExperienciaInput {
     tipo: TipoExperiencia;
@@ -244,21 +245,20 @@ export async function obtenerMisExperienciasAction() {
         return [];
     }
 
-    return prisma.experienciaEstudiante.findMany({
+    const experiencias = await prisma.experienciaEstudiante.findMany({
         where: { estudianteId: usuario.estudiante.id },
         include: {
-            empresa: {
-                select: {
-                    id: true,
-                    nombre_comercial: true,
-                    logo_url: true,
-                    estatus_verificacion: true
-                }
-            },
+            empresa: { select: SELECT_EMPRESA_HISTORIAL },
             confirmaciones: {
                 orderBy: { createdAt: "desc" }
             }
         },
         orderBy: { fechaInicio: "desc" }
     });
+
+    // RN-GEN-05: una empresa que ya no se muestra aparece como "Usuario no disponible", sin logo.
+    return experiencias.map((experiencia) => ({
+        ...experiencia,
+        empresa: experiencia.empresa ? empresaEnHistorial(experiencia.empresa) : null,
+    }));
 }

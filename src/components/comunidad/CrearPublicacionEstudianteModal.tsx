@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { crearPublicacionEstudianteAction } from "@/actions/comunidad/publicacionesEstudiante";
+import { CLAVE_MURO } from "./claveMuro";
 import { Plus, Send, X, AlertCircle, CheckCircle2, Sparkles, Loader2, Globe, Users } from "lucide-react";
 
 export default function CrearPublicacionEstudianteModal() {
@@ -11,6 +13,7 @@ export default function CrearPublicacionEstudianteModal() {
     const [subiendo, setSubiendo] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [exito, setExito] = useState(false);
+    const queryClient = useQueryClient();
 
     async function handleSubmit(e: React.FormEvent) {
         e.preventDefault();
@@ -29,6 +32,8 @@ export default function CrearPublicacionEstudianteModal() {
             });
 
             if (res.success) {
+                // El muro vuelve a pedir sus publicaciones y muestra la nueva
+                queryClient.invalidateQueries({ queryKey: [CLAVE_MURO] });
                 setExito(true);
                 setTimeout(() => {
                     setExito(false);

@@ -3,7 +3,6 @@
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import type { EstatusEmpresa } from "@prisma/client"
 import type { VacanteEmpresaDTO } from "@/lib/vacanteEmpresa"
 import FormularioVacante from "@/components/empresa/FormularioVacante"
 import DetalleVacanteModal from "@/components/empresa/DetalleVacanteModal"
@@ -27,14 +26,22 @@ import {
     clasesTarjetaVacanteEstatus,
     etiquetaEstatusVacante,
 } from "@/lib/vacanteEstatus"
+import { formatearFechaGuardada } from "@/lib/fechasChetumal"
+import type { AvisoVacantes, PermisosEmpresa } from "@/lib/empresas/permisosEmpresa"
+import { etiquetaContrato, etiquetaModalidad } from "@/lib/etiquetasVacante"
 
 export type FiltroVacantes = "activas" | "vencidas" | "cerradas"
 
 interface VacantesClientProps {
     vacantes: VacanteEmpresaDTO[]
     totalVacantes: number
-    estatusEmpresa: EstatusEmpresa
+    /** RN-EMP-07 (KAN-37): lo que la empresa puede hacer según su estado, calculado en el servidor. */
+    permisos: PermisosEmpresa
+    /** HZ-54: el aviso de «Mis Vacantes» según el estado, o null si está aprobada. */
+    aviso: AvisoVacantes | null
     filtroTab: FiltroVacantes
+    /** Las sugerencias de habilidades del formulario (DEC-089) */
+    opcionesHabilidades: readonly string[]
 }
 
 const tabs: { id: FiltroVacantes; label: string }[] = [
@@ -46,8 +53,10 @@ const tabs: { id: FiltroVacantes; label: string }[] = [
 export default function VacantesClient({
     vacantes,
     totalVacantes,
-    estatusEmpresa,
+    permisos,
+    aviso,
     filtroTab,
+    opcionesHabilidades,
 }: VacantesClientProps) {
     const router = useRouter()
     // Solo identificadores: los registros completos viven en las props del servidor.
@@ -60,7 +69,10 @@ export default function VacantesClient({
     const vacanteAEditar = vacantes.find((v) => v.id === editarId) ?? null
     const vacanteParaExtender = vacantes.find((v) => v.id === extenderId) ?? null
 
-    const estaAprobada = estatusEmpresa === "APROBADA"
+    // RN-VAC-01: solo una empresa aprobada publica, edita, extiende, reactiva o elimina; «Cerrar vacante» también la que
+    // está en correcciones tras haber sido aprobada (RN-POS-06)
+    const estaAprobada = permisos.gestionarVacantes
+    const puedeEditar = (v: VacanteEmpresaDTO) => estaAprobada && esEditableCompleta(v)
 
     const abrirCrearForm = () => {
         setEditarId(null)
@@ -103,18 +115,15 @@ export default function VacantesClient({
                 </button>
             </div>
 
-            {/* BANNER DE ADVERTENCIA (PROTECCIÓN VISUAL) */}
-            {!estaAprobada && (
-                <div className="bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-200/50 rounded-3xl p-6 flex flex-col md:flex-row items-center gap-5 relative overflow-hidden group">
-                    <div className="w-14 h-14 bg-amber-100 rounded-2xl flex items-center justify-center shrink-0 animate-pulse">
+            {/* HZ-54: el aviso dice lo que pasa en el estado de la empresa (textos provisionales, fila 12) */}
+            {aviso && (
+                <div role="status" className="bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-200/50 rounded-3xl p-6 flex flex-col md:flex-row items-center gap-5 relative overflow-hidden group">
+                    <div className="w-14 h-14 bg-amber-100 rounded-2xl flex items-center justify-center shrink-0">
                         <Lock className="w-7 h-7 text-amber-600" />
                     </div>
                     <div className="text-center md:text-left relative z-10">
-                        <h3 className="text-amber-900 font-black text-lg mb-1">Módulo de Vacantes Bloqueado</h3>
-                        <p className="text-amber-700 font-medium leading-relaxed max-w-2xl">
-                            Tu cuenta corporativa está siendo revisada por la administración de la UTCH.
-                            Esta opción se desbloqueará en cuanto tu perfil sea validado por nuestro equipo.
-                        </p>
+                        <h3 className="text-amber-900 font-black text-lg mb-1">{aviso.titulo}</h3>
+                        <p className="text-amber-700 font-medium leading-relaxed max-w-2xl">{aviso.texto}</p>
                     </div>
                     <div className="absolute right-0 top-0 p-4 opacity-5 pointer-events-none group-hover:scale-110 transition-transform">
                         <ShieldCheck className="w-32 h-32 text-amber-950" />
@@ -172,7 +181,7 @@ export default function VacantesClient({
                             key={v.id}
                             className={`relative bg-white p-6 rounded-3xl border transition-all group ${clasesTarjetaVacanteEstatus(v.estatus)}`}
                         >
-                            {esEditableCompleta(v) && (
+                            {puedeEditar(v) && (
                                 <button
                                     type="button"
                                     onClick={() => abrirEditarForm(v.id)}
@@ -184,7 +193,7 @@ export default function VacantesClient({
                                 </button>
                             )}
                             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                                <div className={`space-y-1 min-w-0 flex-1 ${esEditableCompleta(v) ? "pr-10 md:pr-0" : ""}`}>
+                                <div className={`space-y-1 min-w-0 flex-1 ${puedeEditar(v) ? "pr-10 md:pr-0" : ""}`}>
                                     <div className="flex items-center gap-2 flex-wrap">
                                         <h3 className="text-xl font-black text-gray-800 group-hover:text-violet-600 transition-colors tracking-tight">
                                             {v.titulo}
@@ -202,7 +211,7 @@ export default function VacantesClient({
                                         </div>
                                         <div className="flex items-center gap-1.5">
                                             <Clock className="w-4 h-4" />
-                                            {v.modalidad} • {v.tipo_contrato}{" "}
+                                            {etiquetaModalidad(v.modalidad)} • {etiquetaContrato(v.tipo_contrato)}{" "}
                                             {v.horario && `• ${v.horario}`}
                                         </div>
                                         {v.fecha_limite && (
@@ -215,13 +224,13 @@ export default function VacantesClient({
                                             >
                                                 <AlertCircle className="w-4 h-4" />
                                                 Cierra el{" "}
-                                                {new Date(v.fecha_limite).toLocaleDateString()}
+                                                {formatearFechaGuardada(v.fecha_limite, "numerica")}
                                             </div>
                                         )}
                                     </div>
                                 </div>
                                 <div className="flex flex-col gap-2 shrink-0 w-full md:w-auto">
-                                    {v.estatus === "VENCIDA" && (
+                                    {estaAprobada && v.estatus === "VENCIDA" && (
                                         <button
                                             type="button"
                                             onClick={() => setExtenderId(v.id)}
@@ -233,13 +242,16 @@ export default function VacantesClient({
                                         </button>
                                     )}
                                     <div className="grid grid-cols-2 md:flex md:flex-row md:items-center gap-2">
-                                        <Link
-                                            href={`/empresa/candidatos/${encodeId(v.id)}`}
-                                            className="inline-flex items-center justify-center gap-2 h-10 px-3 md:px-4 bg-teal-600 text-white text-sm font-bold rounded-xl hover:bg-teal-700 transition-all group/cand shadow-sm whitespace-nowrap"
-                                        >
-                                            <Users className="w-4 h-4 shrink-0" />
-                                            <span className="truncate">Candidatos</span>
-                                        </Link>
+                                        {/* RN-EMP-07 (DEC-026): la suspendida no ve a sus candidatos */}
+                                        {permisos.verCandidatos && (
+                                            <Link
+                                                href={`/empresa/candidatos/${encodeId(v.id)}`}
+                                                className="inline-flex items-center justify-center gap-2 h-10 px-3 md:px-4 bg-teal-600 text-white text-sm font-bold rounded-xl hover:bg-teal-700 transition-all group/cand shadow-sm whitespace-nowrap"
+                                            >
+                                                <Users className="w-4 h-4 shrink-0" />
+                                                <span className="truncate">Candidatos</span>
+                                            </Link>
+                                        )}
                                         <button
                                             type="button"
                                             onClick={() => setSeleccionadaId(v.id)}
@@ -247,7 +259,7 @@ export default function VacantesClient({
                                         >
                                             Ver detalles
                                         </button>
-                                        {esEditableCompleta(v) && (
+                                        {puedeEditar(v) && (
                                             <button
                                                 type="button"
                                                 onClick={() => abrirEditarForm(v.id)}
@@ -272,6 +284,7 @@ export default function VacantesClient({
                     <div className="w-full max-w-4xl my-8">
                         <FormularioVacante
                             vacanteAEditar={vacanteAEditar}
+                            opcionesHabilidades={opcionesHabilidades}
                             onSuccess={() => { setMostrarForm(false); setEditarId(null); recargar(); }}
                             onCancel={() => { setMostrarForm(false); setEditarId(null); }}
                         />
@@ -284,11 +297,12 @@ export default function VacantesClient({
                 <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
                     <DetalleVacanteModal
                         vacante={vacanteSeleccionada}
-                        puedeConcluir={estaAprobada}
+                        puedeCerrarVacante={permisos.cerrarVacante}
+                        puedeGestionarVacante={estaAprobada}
                         onClose={() => setSeleccionadaId(null)}
                         onUpdate={recargar}
                         onExtender={
-                            vacanteSeleccionada.estatus === "VENCIDA"
+                            estaAprobada && vacanteSeleccionada.estatus === "VENCIDA"
                                 ? () => {
                                       setExtenderId(vacanteSeleccionada.id)
                                       setSeleccionadaId(null)

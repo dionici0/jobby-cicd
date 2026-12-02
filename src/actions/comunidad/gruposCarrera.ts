@@ -2,11 +2,15 @@
 
 import { prisma } from "@/lib/prisma";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
-import { obtenerOCrearPerfilComunidad } from "@/actions/comunidad/helpers";
+import { AVISO_SIN_PRESENCIA_SOCIAL, obtenerOCrearPerfilComunidad, puedePublicarEnComunidad } from "@/actions/comunidad/helpers";
 import { revalidatePath } from "next/cache";
 import { CategoriaPublicacionGrupo } from "@prisma/client";
+import { PERFIL_VISIBLE } from "@/lib/cuentas/visibilidad";
+import { ACCION_PUBLICACION_GRUPO_ELIMINADA, ACTOR_ADMIN, OBJETIVO_PUBLICACION_GRUPO, registrarEnBitacora } from "@/lib/cuentas/bitacora";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
 
 export async function obtenerMiGrupoCarreraAction(carreraIdParam?: number, categoriaFiltro?: CategoriaPublicacionGrupo) {
+    if (!estaEncendido("comunidad")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario) {
         return { success: false, error: "No autenticado." };
@@ -51,7 +55,9 @@ export async function obtenerMiGrupoCarreraAction(carreraIdParam?: number, categ
     const wherePublicaciones: any = {
         grupoId: grupo.id,
         activo: true,
-        ocultoPorModeracion: false
+        ocultoPorModeracion: false,
+        // RN-GEN-05: se ocultan las publicaciones de cuentas que ya no se muestran, nunca las propias.
+        autorPerfil: { OR: [PERFIL_VISIBLE, { estudiante: { usuarioId: usuario.id } }] }
     };
 
     if (categoriaFiltro) {
@@ -102,6 +108,7 @@ export async function publicarEnGrupoCarreraAction(input: {
     contenido: string;
     categoria?: CategoriaPublicacionGrupo;
 }) {
+    if (!estaEncendido("comunidad")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "Solo los estudiantes registrados de la carrera pueden publicar en este grupo." };
@@ -134,6 +141,9 @@ export async function publicarEnGrupoCarreraAction(input: {
     const perfilInfo = await obtenerOCrearPerfilComunidad(usuario);
     if (!perfilInfo) {
         return { success: false, error: "No se encontró el perfil de comunidad." };
+    }
+    if (!puedePublicarEnComunidad(perfilInfo)) {
+        return { success: false, error: AVISO_SIN_PRESENCIA_SOCIAL };
     }
 
     const publicacion = await prisma.publicacionGrupoCarrera.create({
@@ -173,9 +183,19 @@ export async function eliminarPublicacionGrupoAction(publicacionId: number) {
         return { success: false, error: "No tienes permiso para eliminar esta publicación." };
     }
 
-    await prisma.publicacionGrupoCarrera.update({
-        where: { id: publicacionId },
-        data: { activo: false }
+    await prisma.$transaction(async (tx) => {
+        await tx.publicacionGrupoCarrera.update({
+            where: { id: publicacionId },
+            data: { activo: false }
+        });
+        // RN-ADM-07 (DEC-050, KAN-47): lo que un admin quita de la comunidad queda en la bitácora
+        if (usuario.rol === "ADMIN" && publicacion.autorUsuarioId !== usuario.id && usuario.admin) {
+            await registrarEnBitacora(tx, {
+                actor: { tipo: ACTOR_ADMIN, adminId: usuario.admin.id }, accion: ACCION_PUBLICACION_GRUPO_ELIMINADA,
+                objetivoTipo: OBJETIVO_PUBLICACION_GRUPO, objetivoId: publicacion.id,
+                antes: { activo: publicacion.activo }, despues: { activo: false },
+            });
+        }
     });
 
     revalidatePath("/comunidad/carrera");

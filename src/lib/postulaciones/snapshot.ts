@@ -98,6 +98,24 @@ export function leerSnapshotPerfil(valor: unknown): SnapshotPerfilV1 | SnapshotP
     return resultado.success ? resultado.data : null;
 }
 
+/** Lo que la lista de candidatos muestra de la copia del perfil (RN-POS-05): sin el resto de la copia ni el CV. */
+export interface ResumenCandidato {
+    /** Nombre guardado en la copia; `null` si la copia no lo trae (V1 o vacía). */
+    nombre: string | null;
+    bio: string | null;
+    habilidades: string[];
+}
+
+export function resumenCandidato(perfilSnapshot: unknown): ResumenCandidato {
+    const snap = leerSnapshotPerfil(perfilSnapshot);
+    const identidad = snap && "version" in snap ? snap.identidad : null;
+    return {
+        nombre: identidad ? `${identidad.nombre} ${identidad.apellidoPaterno}` : null,
+        bio: snap?.bio || null,
+        habilidades: snap?.habilidades ?? [],
+    };
+}
+
 export function leerSnapshotVacante(valor: unknown): SnapshotVacanteV2 | null {
     const resultado = snapshotVacanteV2Schema.safeParse(valor);
     return resultado.success ? resultado.data : null;

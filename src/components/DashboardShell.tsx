@@ -11,11 +11,14 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 export default function DashboardShell({
     children,
     perfil,
-    chatInicial
+    chatInicial,
+    funciones = { chat: false, comunidad: false },
 }: {
     children: React.ReactNode;
     perfil: any;
     chatInicial?: any;
+    /** Interruptores del chat y la comunidad (RN-GEN-01): apagados, sus menús y el chat flotante no aparecen. */
+    funciones?: { chat: boolean; comunidad: boolean };
 }) {
     const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -34,7 +37,7 @@ export default function DashboardShell({
                         sidebarOpen ? "translate-x-0" : "-translate-x-full"
                     } md:relative md:translate-x-0 transition duration-300 ease-in-out`}
                 >
-                    <Sidebar perfil={perfil} onClose={() => setSidebarOpen(false)} />
+                    <Sidebar perfil={perfil} funciones={funciones} onClose={() => setSidebarOpen(false)} />
                 </div>
 
                 <main className="flex-1 flex flex-col w-full md:w-auto min-w-0">
@@ -75,7 +78,7 @@ export default function DashboardShell({
                     </div>
                 </main>
 
-                <FloatingMessagingDock chatInicial={chatInicial} />
+                {funciones.chat && chatInicial && <FloatingMessagingDock chatInicial={chatInicial} />}
             </div>
         </QueryProvider>
     );

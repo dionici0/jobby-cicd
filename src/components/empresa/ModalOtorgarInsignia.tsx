@@ -226,8 +226,12 @@ export function ModalOtorgarInsignia({
                             <span className="text-teal-700 font-semibold">{solicitud.puestoFuncion}</span>
                             <span className="text-gray-300">•</span>
                             <span>{est.carrera?.nombre || "UT Chetumal"}</span>
-                            <span className="text-gray-300">•</span>
-                            <span>Matrícula: {est.matricula}</span>
+                            {est.matricula && (
+                                <>
+                                    <span className="text-gray-300">•</span>
+                                    <span>Matrícula: {est.matricula}</span>
+                                </>
+                            )}
                         </div>
                     </div>
                 </div>

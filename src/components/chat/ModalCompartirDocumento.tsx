@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { obtenerMisDocumentosAction, subirDocumentoEstudianteAction, compartirDocumentoEnChatAction } from "@/actions/chat/documentos";
 import { FileText, Upload, Check, AlertCircle, Loader2, X, Plus } from "lucide-react";
+import { MAX_BYTES_ARCHIVO, ARCHIVO_MUY_GRANDE, TEXTO_MAX_ARCHIVO } from "@/lib/limitesSubida";
 
 interface ModalCompartirDocumentoProps {
     isOpen: boolean;
@@ -74,6 +75,10 @@ export function ModalCompartirDocumento({
         e.preventDefault();
         if (!archivo || !titulo.trim()) {
             setError("Por favor completa el título y selecciona un archivo.");
+            return;
+        }
+        if (archivo.size > MAX_BYTES_ARCHIVO) {
+            setError(ARCHIVO_MUY_GRANDE);
             return;
         }
 
@@ -256,7 +261,7 @@ export function ModalCompartirDocumento({
 
                             <div>
                                 <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                                    Archivo (PDF, DOCX, PNG o JPG hasta 5MB) *
+                                    Archivo (PDF, DOCX, PNG o JPG hasta {TEXTO_MAX_ARCHIVO}) *
                                 </label>
                                 <div className="border-2 border-dashed border-gray-200 hover:border-teal-400 rounded-2xl p-4 text-center cursor-pointer transition-colors relative bg-gray-50/50">
                                     <input

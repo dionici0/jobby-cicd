@@ -5,14 +5,15 @@ import { Wrench, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-import { habilidades as sugerenciasHabilidades } from "@/lib/data/habilidades";
-
-const MAX_HABILIDADES = 15;
+import { LARGO_MAXIMO_HABILIDAD, MAX_HABILIDADES, claveComparacion, normalizarHabilidad, sugerirHabilidades } from "@/lib/habilidades";
+import TextoResaltado from "@/components/TextoResaltado";
 
 interface SelectorHabilidadesProps {
     /** Lista actual de habilidades (controlada por el padre). */
     habilidades: string[];
     onChange: (habilidades: string[]) => void;
+    /** Las sugerencias: el catálogo y las habilidades que ya usan otros perfiles y vacantes (DEC-089). */
+    opciones: readonly string[];
     /** Marca el borde en rojo (validación de "al menos una habilidad o idioma"). */
     error?: boolean;
 }
@@ -23,31 +24,25 @@ interface SelectorHabilidadesProps {
  * la lista (para el submit y la validación) y este componente maneja el input,
  * las sugerencias y el alta/baja.
  */
-export default function SelectorHabilidades({ habilidades, onChange, error }: SelectorHabilidadesProps) {
+export default function SelectorHabilidades({ habilidades, onChange, opciones, error }: SelectorHabilidadesProps) {
     const [inputHabilidad, setInputHabilidad] = React.useState("");
 
-    const sugerenciasFiltradas =
-        inputHabilidad.trim() === ""
-            ? []
-            : (sugerenciasHabilidades || [])
-                  .filter(
-                      (sug) =>
-                          sug.toLowerCase().includes(inputHabilidad.toLowerCase()) &&
-                          !habilidades.some((h) => h.toLowerCase() === sug.toLowerCase())
-                  )
-                  .slice(0, 5);
+    // Se encuentran sin importar mayúsculas, acentos, signos ni variantes («nodejs» → «Node.js», DEC-089)
+    const sugerenciasFiltradas = sugerirHabilidades(inputHabilidad, opciones, habilidades);
 
-    const agregarHabilidad = (habilidad: string) => {
-        const limpia = habilidad.trim();
-        if (!limpia) return;
-        if (habilidades.length >= MAX_HABILIDADES) {
-            toast.error("Máximo 15 habilidades.");
+    // Se guarda con la forma del catálogo si corresponde; si no, como se escribió (DEC-089)
+    const agregarHabilidad = (texto: string) => {
+        const habilidad = normalizarHabilidad(texto);
+        if (!habilidad) return;
+        if (habilidades.some((h) => claveComparacion(h) === claveComparacion(habilidad))) {
+            setInputHabilidad("");
             return;
         }
-        if (habilidades.some((h) => h.toLowerCase() === limpia.toLowerCase())) return;
-
-        const capitalizada = limpia.charAt(0).toUpperCase() + limpia.slice(1).toLowerCase();
-        onChange([...habilidades, capitalizada]);
+        if (habilidades.length >= MAX_HABILIDADES) {
+            toast.error(`Máximo ${MAX_HABILIDADES} habilidades.`);
+            return;
+        }
+        onChange([...habilidades, habilidad]);
         setInputHabilidad("");
     };
 
@@ -77,23 +72,24 @@ export default function SelectorHabilidades({ habilidades, onChange, error }: Se
                     }}
                     placeholder="Ej: React, Cocina Mexicana..."
                     autoComplete="off"
+                    maxLength={LARGO_MAXIMO_HABILIDAD}
                     className="pr-20"
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
-                    {habilidades.length}/15
+                    {habilidades.length}/{MAX_HABILIDADES}
                 </span>
                 {sugerenciasFiltradas.length > 0 && (
                     <ul className="absolute z-[110] w-full bg-white border border-gray-200 shadow-lg rounded-xl mt-1 overflow-hidden">
-                        {sugerenciasFiltradas.map((sug, idx) => (
+                        {sugerenciasFiltradas.map((sug) => (
                             <li
-                                key={idx}
+                                key={sug}
                                 onMouseDown={(e) => {
                                     e.preventDefault()
                                     agregarHabilidad(sug)
                                 }}
                                 className="px-4 py-2.5 text-sm text-gray-700 hover:bg-violet-50 hover:text-violet-800 cursor-pointer border-b border-gray-50 last:border-0"
                             >
-                                {sug}
+                                <TextoResaltado texto={sug} buscado={inputHabilidad} className="font-semibold text-violet-800" />
                             </li>
                         ))}
                     </ul>

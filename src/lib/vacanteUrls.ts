@@ -1,4 +1,5 @@
 import { encodeId } from "@/lib/hash";
+import { encodeId as encodeIdPanel } from "@/lib/utils/hash";
 
 /**
  * Construcción centralizada de las URLs públicas de una vacante.
@@ -23,4 +24,12 @@ export function urlCortaVacante(empresaId: IdVacante, vacanteId: IdVacante, orig
 
 export function urlPerfilPublicoVacante(empresaId: IdVacante, vacanteId: IdVacante, origin = ""): string {
   return `${origin}/perfil-publico-empresa/${encodeId(empresaId)}?vacante=${encodeId(vacanteId)}`;
+}
+
+/**
+ * Candidatos de una vacante en el panel de la empresa. Esa página lee el id con `@/lib/utils/hash` (sqids), no con
+ * el de las URLs públicas: con el otro, el enlace no abre la vacante (HZ-112).
+ */
+export function rutaCandidatosVacante(vacanteId: number): string {
+  return `/empresa/candidatos/${encodeIdPanel(vacanteId)}`;
 }

@@ -21,6 +21,12 @@ describe("toTitleCase", () => {
     expect(toTitleCase("maría josé")).toBe("María José");
   });
 
+  it("HZ-122 las palabras que empiezan con acento se escriben bien", () => {
+    expect(toTitleCase("luis ángel")).toBe("Luis Ángel");
+    expect(toTitleCase("ÓSCAR ÚRSULA élmer")).toBe("Óscar Úrsula Élmer");
+    expect(toTitleCase("ñuño")).toBe("Ñuño");
+  });
+
   it("devuelve cadena vacía para entrada vacía", () => {
     expect(toTitleCase("")).toBe("");
   });

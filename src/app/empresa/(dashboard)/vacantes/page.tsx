@@ -3,10 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { EstatusVacante } from "@prisma/client";
-import { seleccionVacanteEmpresa } from "@/lib/vacanteEmpresa";
+import { aVacanteEmpresaDTO, seleccionVacanteEmpresa } from "@/lib/vacanteEmpresa";
+import { vacantesEliminables } from "@/lib/vacanteEliminacion";
+import { idsRetiradas, motivosDeRetiro } from "@/lib/vacanteRetiro";
 import { ordenarVacantesPorEstatus } from "@/lib/vacanteEstatus";
 import { sincronizarVacantesVencidas } from "@/lib/vacanteEstatus.server";
 import VacantesClient, { type FiltroVacantes } from "@/components/empresa/VacantesClient";
+import { avisoVacantesEmpresa, permisosEmpresa } from "@/lib/empresas/permisosEmpresa";
+import { obtenerOpcionesDeSugerencia } from "@/lib/habilidadesUsadas";
 
 const FILTROS_VALIDOS: FiltroVacantes[] = ["activas", "vencidas", "cerradas"];
 
@@ -42,21 +46,33 @@ export default async function VacantesPage({
         });
     });
 
-    const [vacantes, totalVacantes] = await Promise.all([
+    const [filas, totalVacantes, opcionesHabilidades] = await Promise.all([
         prisma.vacante.findMany({
             where: wherePorFiltro(filtroTab, empresa.id),
             select: seleccionVacanteEmpresa,
             orderBy: { createdAt: "desc" },
         }),
         prisma.vacante.count({ where: { empresaId: empresa.id } }),
+        // DEC-089: el catálogo y las habilidades que ya usan otros perfiles y vacantes
+        obtenerOpcionesDeSugerencia(),
     ]);
+    // RN-VAC-08: el botón «Eliminar Vacante» usa la misma revisión que el servidor, en una sola tanda. Una
+    // empresa no aprobada no puede eliminar (RN-VAC-01), así que no se consulta.
+    const eliminables = permisosEmpresa(empresa).gestionarVacantes
+        ? await vacantesEliminables(prisma, filas)
+        : new Set<number>();
+    // RN-VAC-12: el motivo de las que retiró la escuela, en una sola consulta
+    const motivosRetiro = await motivosDeRetiro(prisma, idsRetiradas(filas));
+    const vacantes = filas.map((fila) => aVacanteEmpresaDTO(fila, eliminables, motivosRetiro));
 
     return (
         <VacantesClient
             vacantes={ordenarVacantesPorEstatus(vacantes)}
             totalVacantes={totalVacantes}
-            estatusEmpresa={empresa.estatus_verificacion}
+            permisos={permisosEmpresa(empresa)}
+            aviso={avisoVacantesEmpresa(empresa)}
             filtroTab={filtroTab}
+            opcionesHabilidades={opcionesHabilidades}
         />
     );
 }

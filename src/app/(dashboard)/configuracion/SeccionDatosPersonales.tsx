@@ -12,6 +12,7 @@ import {
     fechaFinCooldownNombre,
     validarDatosPersonales,
 } from "@/lib/configuracionEstudiante";
+import { CUATRIMESTRE_MAXIMO } from "@/lib/registro/esquemas";
 import { User, GraduationCap, IdCard, Loader2, Lock, AlertTriangle, ChevronDown } from "lucide-react";
 
 interface SeccionDatosPersonalesProps {
@@ -26,6 +27,7 @@ interface SeccionDatosPersonalesProps {
         nombre_modificado_at: Date | string | null;
         cambio_carrera_usado: boolean;
         periodo_academico: number | null;
+        estatus_academico: "ACTIVO" | "EGRESADO";
     };
     carreras: {
         id: number;
@@ -35,8 +37,8 @@ interface SeccionDatosPersonalesProps {
 
 /**
  * Sección de acordeón "Datos Personales y Academia": edición de nombre/apellidos
- * (con cooldown de 30 días), matrícula/cuatrimestre de solo lectura y cambio de
- * carrera con modal de confirmación. Extraída de FormConfiguracion.
+ * (con cooldown de 30 días), matrícula de solo lectura (solo la escuela la corrige, RN-CTA-20),
+ * estatus académico y cuatrimestre (RN-CTA-21) y cambio de carrera con modal de confirmación.
  */
 export default function SeccionDatosPersonales({ isOpen, onToggle, estudiante, carreras }: SeccionDatosPersonalesProps) {
     const router = useRouter();
@@ -44,8 +46,9 @@ export default function SeccionDatosPersonales({ isOpen, onToggle, estudiante, c
     const [nombre, setNombre] = useState(estudiante.nombre);
     const [apellidoPaterno, setApellidoPaterno] = useState(estudiante.apellidoPaterno);
     const [apellidoMaterno, setApellidoMaterno] = useState(estudiante.apellidoMaterno || "");
-    const [matricula] = useState(estudiante.matricula);
     const [carreraId, setCarreraId] = useState(estudiante.carreraId);
+    const [estatus, setEstatus] = useState(estudiante.estatus_academico);
+    const [periodo, setPeriodo] = useState(estudiante.periodo_academico ? String(estudiante.periodo_academico) : "");
     const [loading, setLoading] = useState(false);
     const [errors, setErrors] = useState<{ [key: string]: string }>({});
 
@@ -58,7 +61,7 @@ export default function SeccionDatosPersonales({ isOpen, onToggle, estudiante, c
     const fechaFinCooldown = fechaFinCooldownNombre(estudiante.nombre_modificado_at);
 
     const validar = () => {
-        const nuevosErrores = validarDatosPersonales({ nombre, apellidoPaterno, carreraId });
+        const nuevosErrores = validarDatosPersonales({ nombre, apellidoPaterno, carreraId, estatus, periodo });
         setErrors(nuevosErrores);
         return Object.keys(nuevosErrores).length === 0;
     };
@@ -82,8 +85,9 @@ export default function SeccionDatosPersonales({ isOpen, onToggle, estudiante, c
                 nombre,
                 apellidoPaterno,
                 apellidoMaterno: apellidoMaterno || undefined,
-                matricula,
                 carreraId: Number(carreraId),
+                estatus_academico: estatus,
+                periodo_academico: estatus === "ACTIVO" ? Number(periodo) : null,
             });
 
             if (res.error) {
@@ -204,7 +208,7 @@ export default function SeccionDatosPersonales({ isOpen, onToggle, estudiante, c
                                     <div className="relative group">
                                         <Input
                                             id="matricula"
-                                            value={matricula}
+                                            value={estudiante.matricula}
                                             readOnly
                                             className="bg-muted text-muted-foreground border-border focus-visible:ring-0 focus-visible:ring-offset-0 select-none pr-10 focus:outline-none focus:ring-0 cursor-not-allowed"
                                         />
@@ -219,19 +223,43 @@ export default function SeccionDatosPersonales({ isOpen, onToggle, estudiante, c
                                     </div>
                                 </div>
 
+                                {/* RN-CTA-21: Activo (con cuatrimestre) o Egresado; un egresado puede volver a Activo */}
                                 <div className="space-y-2">
-                                    <Label htmlFor="periodo_academico" className="flex items-center gap-1">
+                                    <Label htmlFor="estatus_academico" className="flex items-center gap-1">
                                         <GraduationCap className="w-4 h-4 text-muted-foreground" />
-                                        Cuatrimestre
+                                        Estatus académico *
                                     </Label>
-                                    <Input
-                                        id="periodo_academico"
-                                        value={estudiante.periodo_academico ? `${estudiante.periodo_academico}° Cuatrimestre` : "No especificado"}
-                                        readOnly
-                                        className="bg-muted text-muted-foreground border-border focus-visible:ring-0 focus-visible:ring-offset-0 select-none cursor-not-allowed focus:outline-none focus:ring-0"
-                                    />
+                                    <select
+                                        id="estatus_academico"
+                                        value={estatus}
+                                        onChange={(e) => setEstatus(e.target.value === "EGRESADO" ? "EGRESADO" : "ACTIVO")}
+                                        className="flex h-10 w-full rounded-md border bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 border-input"
+                                    >
+                                        <option value="ACTIVO">Estudiante activo</option>
+                                        <option value="EGRESADO">Egresado</option>
+                                    </select>
                                 </div>
                             </div>
+
+                            {estatus === "ACTIVO" && (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <Label htmlFor="periodo_academico">Cuatrimestre que cursas *</Label>
+                                        <select
+                                            id="periodo_academico"
+                                            value={periodo}
+                                            onChange={(e) => setPeriodo(e.target.value)}
+                                            className={`flex h-10 w-full rounded-md border bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${errors.periodo_academico ? "border-destructive" : "border-input"}`}
+                                        >
+                                            <option value="">Selecciona tu cuatrimestre...</option>
+                                            {Array.from({ length: CUATRIMESTRE_MAXIMO }, (_, i) => i + 1).map((n) => (
+                                                <option key={n} value={String(n)}>{n}º cuatrimestre</option>
+                                            ))}
+                                        </select>
+                                        {errors.periodo_academico && <p className="text-xs text-destructive font-medium">{errors.periodo_academico}</p>}
+                                    </div>
+                                </div>
+                            )}
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="space-y-2">

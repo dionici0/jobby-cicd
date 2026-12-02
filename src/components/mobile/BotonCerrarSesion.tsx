@@ -70,7 +70,7 @@ export function BotonCerrarSesion() {
                 onClose={() => !pending && setOpen(false)}
                 onConfirm={handleConfirm}
                 title="¿Cerrar sesión?"
-                description="Dejarás de tener acceso a la comunidad y a tus chats hasta que vuelvas a iniciar sesión. Tus datos en Joby no se eliminan."
+                description="Tendrás que volver a iniciar sesión para usar la app. Tus datos en Joby no se eliminan."
                 confirmText="Sí, cerrar sesión"
                 cancelText="Cancelar"
                 variant="danger"

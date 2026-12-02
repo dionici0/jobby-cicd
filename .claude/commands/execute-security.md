@@ -208,7 +208,7 @@ grep -rn "CRON_SECRET\|authorization\|headers.get" src/app/api/cron --include="*
 
 - [ ] **OTP resend** (registro / recovery server actions) enforces a cooldown / attempt cap — otherwise it enables email bombing and OTP brute force
 - [ ] **Login** limits repeated failed attempts
-- [ ] **AI route handlers** (`api/cv-assistant`, `api/cv-optimize`, `api/perfil/importar-ia`) throttle per user/session to prevent cost-abuse and denial of wallet
+- [ ] **AI route handlers** (`api/cv-upload`, `api/cv-assistant`, `api/perfil/importar-ia`) throttle per user/session to prevent cost-abuse and denial of wallet
 - [ ] Any implemented limiter keys on a stable identity (userId/email/IP) and cannot be trivially reset
 
 ```bash

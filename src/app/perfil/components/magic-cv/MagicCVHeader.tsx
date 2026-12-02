@@ -8,6 +8,8 @@ export interface MagicCVHeaderProps {
     autoSaveStatus: AutoSaveStatus;
     hasUnsavedChanges: boolean;
     saving: boolean;
+    /** Interruptor del CV con IA (RN-GEN-02). Apagado oculta el botón "Asistente". */
+    asistenteDisponible: boolean;
     showAssistant: boolean;
     onToggleAssistant: () => void;
     onClose: () => void;
@@ -57,6 +59,7 @@ function MagicCVHeaderImpl({
     autoSaveStatus,
     hasUnsavedChanges,
     saving,
+    asistenteDisponible,
     showAssistant,
     onToggleAssistant,
     onClose,
@@ -92,18 +95,20 @@ function MagicCVHeaderImpl({
                     {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                     <span className="hidden sm:inline">Exportar PDF</span>
                 </button>
-                <button
-                    type="button"
-                    onClick={onToggleAssistant}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium transition-all shadow-xs ${
-                        showAssistant
-                            ? "bg-stone-900 text-white border border-stone-900 hover:bg-stone-800"
-                            : "bg-white text-stone-700 border border-stone-200 hover:bg-stone-50 hover:border-stone-300"
-                    }`}
-                >
-                    <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
-                    <span className="hidden sm:inline">Asistente</span>
-                </button>
+                {asistenteDisponible && (
+                    <button
+                        type="button"
+                        onClick={onToggleAssistant}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium transition-all shadow-xs ${
+                            showAssistant
+                                ? "bg-stone-900 text-white border border-stone-900 hover:bg-stone-800"
+                                : "bg-white text-stone-700 border border-stone-200 hover:bg-stone-50 hover:border-stone-300"
+                        }`}
+                    >
+                        <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
+                        <span className="hidden sm:inline">Asistente</span>
+                    </button>
+                )}
                 <div className="w-px h-5 bg-stone-200 mx-0.5" />
                 <button
                     onClick={onClose}

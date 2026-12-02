@@ -17,6 +17,8 @@ function ConfirmarRecuperarForm() {
 
   const [loading, setLoading] = useState(false)
   const [completado, setCompletado] = useState(false)
+  // RN-ADM-02 (KAN-47): un admin nuevo crea aquí su contraseña y entra por el acceso de administradores
+  const [accesoLogin, setAccesoLogin] = useState("/login")
   const [error, setError] = useState<string | null>(null)
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -68,9 +70,11 @@ function ConfirmarRecuperarForm() {
         toast.success("Contraseña actualizada", {
           description: "Tu contraseña ha sido restablecida con éxito. Redirigiendo..."
         })
+        const destino = result.rol === "ADMIN" ? "/admin/login" : "/login"
+        setAccesoLogin(destino)
         setCompletado(true)
         setTimeout(() => {
-          router.push("/login")
+          router.push(destino)
         }, 3000)
       }
     } catch (err) {
@@ -206,7 +210,7 @@ function ConfirmarRecuperarForm() {
 
           <div className="border-t border-border pt-4 text-center">
             <Link
-              href="/login"
+              href={accesoLogin}
               className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
             >
               <ArrowLeft className="w-4 h-4" /> Volver al inicio de sesión

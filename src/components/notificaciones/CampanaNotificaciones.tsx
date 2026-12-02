@@ -2,11 +2,14 @@
 
 import { createContext, use, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, Heart, MessageSquare, MessageCircle, UserPlus, Check, Share2, Loader2 } from "lucide-react";
+import { Bell, Heart, MessageSquare, MessageCircle, UserPlus, Check, Share2, Loader2, Users } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { marcarNotificacionLeidaAction, marcarTodasNotificacionesLeidasAction } from "@/actions/notificaciones";
 import { toast } from "sonner";
 import Link from "next/link";
+import { formatearInstante } from "@/lib/fechasChetumal";
+import { abrirEnlaceNotificacion } from "@/lib/notificaciones/enlace";
+import { EVENTO_NOTIFICACIONES_CAMBIARON, explicarCampana } from "./campana";
 
 interface NotificacionReciente {
     id: number;
@@ -20,7 +23,18 @@ interface NotificacionReciente {
     actor: { nombre: string | null; avatar: string | null } | null;
 }
 
+/** RN-NOT-02 (DEC-068, KAN-43): las postulaciones que la empresa todavía no abre, por vacante. */
+interface PostulacionesNuevas {
+    total: number;
+    totalVacantes: number;
+    vacantes: Array<{ titulo: string; total: number; enlace: string }>;
+}
+
 const POLL_MS = 30_000;
+
+function textoPostulacionesSinAbrir(total: number) {
+    return total === 1 ? "1 postulación nueva sin abrir" : `${total} postulaciones nuevas sin abrir`;
+}
 
 function iconoPorTipo(tipo: string) {
     switch (tipo) {
@@ -44,33 +58,47 @@ function iconoPorTipo(tipo: string) {
 interface BellBadge {
     noLeidas: number;
     badge: string;
+    /** Qué suma el número: avisos sin leer y postulaciones sin abrir, por separado */
+    explicacion: string;
 }
 
-const BellBadgeContext = createContext<BellBadge>({ noLeidas: 0, badge: "" });
+const BellBadgeContext = createContext<BellBadge>({ noLeidas: 0, badge: "", explicacion: "" });
 
-export function NotificacionesBellRoot({ children }: { children: React.ReactNode }) {
+/**
+ * `rutaTodas`: la lista completa de avisos de cada rol (RN-NOT-08): `/notificaciones` (estudiante),
+ * `/empresa/notificaciones` y `/admin/notificaciones`.
+ */
+export function NotificacionesBellRoot({ children, rutaTodas = "/notificaciones" }: { children: React.ReactNode; rutaTodas?: string }) {
     const router = useRouter();
     const [recientes, setRecientes] = useState<NotificacionReciente[]>([]);
     const [noLeidas, setNoLeidas] = useState(0);
+    const [postulaciones, setPostulaciones] = useState<PostulacionesNuevas | null>(null);
     const [abierto, setAbierto] = useState(false);
     const [cargando, setCargando] = useState(true);
     const ultimaRevision = useRef<string | null>(null);
     const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    // Hay tres disparadores (la consulta periódica, el aviso de la página y el regreso a la pestaña): solo cuenta la
+    // respuesta de la última consulta, para que una más vieja no regrese un número ya leído
+    const ultimaConsulta = useRef(0);
 
     async function cargar(mostrarCargaInicial = false) {
+        const consulta = ++ultimaConsulta.current;
         try {
             if (mostrarCargaInicial) setCargando(true);
             const res = await fetch("/api/notificaciones/bandeja", {
                 cache: "no-store",
             });
+            if (consulta !== ultimaConsulta.current) return;
             if (!res.ok) {
                 if (mostrarCargaInicial) setCargando(false);
                 return;
             }
             const data = await res.json();
+            if (consulta !== ultimaConsulta.current) return;
             if (data.ok) {
                 setNoLeidas(data.noLeidas ?? 0);
                 setRecientes(data.recientes ?? []);
+                setPostulaciones(data.postulacionesNuevas ?? null);
                 ultimaRevision.current = data.revision;
             }
         } catch (err) {
@@ -81,10 +109,31 @@ export function NotificacionesBellRoot({ children }: { children: React.ReactNode
     }
 
     useEffect(() => {
-        cargar(true);
-        intervalRef.current = setInterval(() => cargar(false), POLL_MS);
-        return () => {
+        const detener = () => {
             if (intervalRef.current) clearInterval(intervalRef.current);
+            intervalRef.current = null;
+        };
+        const iniciar = () => {
+            detener();
+            intervalRef.current = setInterval(() => cargar(false), POLL_MS);
+        };
+        // Con la pestaña oculta no se consulta; al volver se pone al día de inmediato
+        const alCambiarVisibilidad = () => {
+            if (document.visibilityState === "hidden") return detener();
+            cargar(false);
+            iniciar();
+        };
+        // La página de notificaciones avisa cuando marca avisos como leídos
+        const alCambiarNotificaciones = () => cargar(false);
+
+        cargar(true);
+        if (document.visibilityState !== "hidden") iniciar();
+        document.addEventListener("visibilitychange", alCambiarVisibilidad);
+        window.addEventListener(EVENTO_NOTIFICACIONES_CAMBIARON, alCambiarNotificaciones);
+        return () => {
+            detener();
+            document.removeEventListener("visibilitychange", alCambiarVisibilidad);
+            window.removeEventListener(EVENTO_NOTIFICACIONES_CAMBIARON, alCambiarNotificaciones);
         };
     }, []);
 
@@ -99,9 +148,12 @@ export function NotificacionesBellRoot({ children }: { children: React.ReactNode
             }
         }
         setAbierto(false);
-        if (n.enlace) {
-            router.push(n.enlace);
-        }
+        abrirEnlaceNotificacion(n.enlace, (ruta) => router.push(ruta));
+    }
+
+    function abrirVacante(enlace: string) {
+        setAbierto(false);
+        router.push(enlace);
     }
 
     async function handleMarcarTodas() {
@@ -115,10 +167,17 @@ export function NotificacionesBellRoot({ children }: { children: React.ReactNode
         }
     }
 
-    const badge = noLeidas > 99 ? "99+" : String(noLeidas);
+    // El contador suma los avisos sin leer y las postulaciones sin abrir; estas bajan al abrir cada expediente, no
+    // con «Marcar todas como leídas» (PM, 2026-11-22)
+    const pendientes = noLeidas + (postulaciones?.total ?? 0);
+    const badge = pendientes > 99 ? "99+" : String(pendientes);
+    const explicacion = explicarCampana(noLeidas, postulaciones?.total ?? 0);
+    const vacantesNuevas = postulaciones?.vacantes ?? [];
+    // La campana muestra las primeras vacantes; las demás, en «Ver todas»
+    const vacantesDeMas = Math.max(0, (postulaciones?.totalVacantes ?? 0) - vacantesNuevas.length);
 
     return (
-        <BellBadgeContext.Provider value={{ noLeidas, badge }}>
+        <BellBadgeContext.Provider value={{ noLeidas: pendientes, badge, explicacion }}>
             <Popover open={abierto} onOpenChange={setAbierto}>
                 {children}
                 <PopoverContent
@@ -138,20 +197,53 @@ export function NotificacionesBellRoot({ children }: { children: React.ReactNode
                             </button>
                         )}
                     </div>
+                    {(postulaciones?.total ?? 0) > 0 && (
+                        <p className="px-4 py-2 text-[11px] text-stone-500 dark:text-stone-400 border-b border-stone-100 dark:border-stone-800">
+                            Las postulaciones sin abrir se quitan al abrir cada expediente.
+                        </p>
+                    )}
 
                     <div className="max-h-[400px] overflow-y-auto">
                         {cargando ? (
                             <div className="py-8 flex items-center justify-center text-stone-400">
                                 <Loader2 className="w-4 h-4 animate-spin" />
                             </div>
-                        ) : recientes.length === 0 ? (
+                        ) : recientes.length === 0 && vacantesNuevas.length === 0 ? (
                             <div className="py-10 px-4 text-center">
                                 <Bell className="w-8 h-8 text-stone-300 mx-auto mb-2" />
                                 <p className="text-xs font-semibold text-stone-500">Sin notificaciones por ahora</p>
-                                <p className="text-[11px] text-stone-400 mt-1">Te avisaremos cuando haya reacciones, comentarios o solicitudes.</p>
+                                <p className="text-[11px] text-stone-400 mt-1">Te avisaremos aquí cuando haya algo nuevo.</p>
                             </div>
                         ) : (
-                            recientes.map(n => {
+                            <>
+                            {vacantesNuevas.map(v => (
+                                <button
+                                    key={v.enlace}
+                                    type="button"
+                                    onClick={() => abrirVacante(v.enlace)}
+                                    className="w-full flex items-start gap-3 px-4 py-3 text-left transition-colors border-b border-stone-100 dark:border-stone-800/60 bg-teal-50/40 dark:bg-teal-950/20 hover:bg-teal-50 dark:hover:bg-teal-950/40"
+                                >
+                                    <div className="shrink-0 w-8 h-8 rounded-full bg-stone-100 dark:bg-stone-800 flex items-center justify-center">
+                                        <Users className="w-4 h-4 text-teal-600" />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                        <p className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate">«{v.titulo}»</p>
+                                        <p className="text-[11px] text-stone-600 dark:text-stone-400 mt-0.5">
+                                            {textoPostulacionesSinAbrir(v.total)}
+                                        </p>
+                                    </div>
+                                </button>
+                            ))}
+                            {vacantesDeMas > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => abrirVacante(rutaTodas)}
+                                    className="w-full px-4 py-2 text-left text-[11px] font-semibold text-teal-700 dark:text-teal-400 border-b border-stone-100 dark:border-stone-800/60 hover:bg-teal-50 dark:hover:bg-teal-950/30"
+                                >
+                                    {vacantesDeMas === 1 ? "y 1 vacante más con postulaciones sin abrir" : `y ${vacantesDeMas} vacantes más con postulaciones sin abrir`}
+                                </button>
+                            )}
+                            {recientes.map(n => {
                                 const noLeida = !n.leidaAt;
                                 return (
                                     <button
@@ -184,23 +276,19 @@ export function NotificacionesBellRoot({ children }: { children: React.ReactNode
                                                 {n.mensaje}
                                             </p>
                                             <p className="text-[10px] text-stone-400 mt-1">
-                                                {new Date(n.createdAt).toLocaleDateString("es-MX", {
-                                                    day: "numeric",
-                                                    month: "short",
-                                                    hour: "2-digit",
-                                                    minute: "2-digit",
-                                                })}
+                                                {formatearInstante(n.createdAt, "diaMesHora")}
                                             </p>
                                         </div>
                                     </button>
                                 );
-                            })
+                            })}
+                            </>
                         )}
                     </div>
 
                     <div className="border-t border-stone-100 dark:border-stone-800 p-2">
                         <Link
-                            href="/notificaciones"
+                            href={rutaTodas}
                             onClick={() => setAbierto(false)}
                             className="block text-center text-xs font-bold text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/30 rounded-xl py-2"
                         >
@@ -214,12 +302,13 @@ export function NotificacionesBellRoot({ children }: { children: React.ReactNode
 }
 
 export function NotificacionesBellButton() {
-    const { noLeidas, badge } = use(BellBadgeContext);
+    const { noLeidas, badge, explicacion } = use(BellBadgeContext);
     return (
         <PopoverTrigger asChild>
             <button
                 type="button"
                 aria-label="Notificaciones"
+                title={explicacion}
                 className="relative p-2 rounded-xl text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
             >
                 <Bell className="w-5 h-5" />
@@ -233,9 +322,9 @@ export function NotificacionesBellButton() {
     );
 }
 
-export default function CampanaNotificaciones() {
+export default function CampanaNotificaciones({ rutaTodas }: { rutaTodas?: string }) {
     return (
-        <NotificacionesBellRoot>
+        <NotificacionesBellRoot rutaTodas={rutaTodas}>
             <NotificacionesBellButton />
         </NotificacionesBellRoot>
     );

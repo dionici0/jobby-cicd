@@ -22,14 +22,14 @@ function usuarioFixture(): UsuarioConPerfiles {
         correo: "cuenta@example.test",
         password_hash: "hash_de_prueba",
         rol: "EMPRESA",
-        activo: true,
+        estadoCuenta: "ACTIVA" as const, estadoCuentaAt: new Date("2026-01-01T00:00:00Z"), estadoCuentaMotivo: null, estadoCuentaPorId: null, sesionVersion: 0,
         verifiedAt: fecha,
         deletedAt: null,
         scheduledDeletionAt: null,
         otpCode: null,
         otpExpiresAt: null,
         ultimo_reenvio_at: null,
-        intentos_reenvio: 0,
+        intentos_reenvio: 0, intentos_otp_fallidos: 0,
         aceptaTerminos: true,
         terminosAceptadosAt: fecha,
         aceptaNotificacionesEmpleo: false,
@@ -60,15 +60,15 @@ describe("getUsuarioAutenticado", () => {
     });
 
     it.each([
-        { activo: false },
-        { deletedAt: new Date("2026-06-15T12:00:00Z") },
+        { estadoCuenta: "DESACTIVADA" as const },
+        { deletedAt: new Date("2026-06-15T12:00:00Z"), estadoCuenta: "BAJA_SOLICITADA" as const },
     ])("rechaza cuentas inactivas o eliminadas: %o", async (cambio) => {
         mocks.findUnique.mockResolvedValue({ ...usuarioFixture(), ...cambio });
         expect(await getUsuarioAutenticado({ exigirVerificado: false })).toBeNull();
     });
 
     it("exige correo verificado de forma predeterminada", async () => {
-        mocks.findUnique.mockResolvedValue({ ...usuarioFixture(), verifiedAt: null });
+        mocks.findUnique.mockResolvedValue({ ...usuarioFixture(), verifiedAt: null, estadoCuenta: "PENDIENTE" as const });
         expect(await getUsuarioAutenticado()).toBeNull();
     });
 

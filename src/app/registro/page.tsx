@@ -16,8 +16,6 @@ import {
     ShieldCheck, 
     Building2, 
     GraduationCap, 
-    Sparkles, 
-    Bell, 
     FileText, 
     Lock,
     ExternalLink,
@@ -28,66 +26,44 @@ import {
 import { registrarEstudiante, verificarCorreoDisponibleRegistro } from "@/actions/registro"
 import { registrarEmpresa } from "@/actions/registroEmpresa"
 import { useRouter, useSearchParams } from "next/navigation"
+import { rutaConRedirect } from "@/lib/rutaInterna"
 import { toast } from "sonner"
+import {
+    camposRegistroEmpresa,
+    camposRegistroEstudiante,
+    CUATRIMESTRE_MAXIMO,
+    validarConfirmacionMatricula,
+    validarPeriodoAcademico,
+} from "@/lib/registro/esquemas"
+import {
+    CACHE_REGISTRO_EMPRESA,
+    CACHE_REGISTRO_ESTUDIANTE,
+    leerBorradorRegistro,
+    prepararBorradorRegistro,
+} from "@/lib/registro/cacheRegistro"
 
 // ============================================================================
-// ESQUEMAS DE VALIDACIÓN CONFORMES A LFPDPPP Y REGLAS DE NEGOCIO
+// ESQUEMAS DE VALIDACIÓN: las reglas viven en @/lib/registro/esquemas y el servidor usa las mismas
+// (RN-CTA-07). Aquí solo se agrega la confirmación de la contraseña.
 // ============================================================================
 
-const registroEstudianteSchema = z.object({
-    correo: z.string()
-        .trim().toLowerCase()
-        .email("Correo inválido")
-        .endsWith("@utchetumal.edu.mx", "Obligatorio: Usa tu correo institucional"),
-    password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres"),
+const registroEstudianteSchema = camposRegistroEstudiante.extend({
     confirmPassword: z.string(),
-    nombre: z.string().trim().min(2, "Tu nombre es requerido"),
-    apellidoPaterno: z.string().trim().min(2, "Tu apellido paterno es requerido"),
-    apellidoMaterno: z.string().trim().optional(),
-    matricula: z.string().trim().regex(/^\d{10}$/, "La matrícula debe tener exactamente 10 números"),
-    carreraId: z.string().min(1, "Selecciona tu carrera"),
-    estatus_academico: z.enum(["ACTIVO", "EGRESADO"]),
-    periodo_academico: z.string().optional(),
-    correoAnterior: z.string().optional(),
-    // Validación obligatoria de Términos y Aviso de Privacidad
-    aceptaTerminos: z.boolean().refine(val => val === true, {
-        message: "Debes aceptar el Aviso de Privacidad y Términos para crear tu cuenta"
-    }),
-    // Consentimiento secundario voluntario para alertas inteligentes de empleo (>=50% match)
-    aceptaNotificacionesEmpleo: z.boolean(),
 }).superRefine((data, ctx) => {
     if (data.password !== data.confirmPassword) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Las contraseñas no coinciden", path: ["confirmPassword"] })
+        ctx.addIssue({ code: "custom", message: "Las contraseñas no coinciden", path: ["confirmPassword"] })
     }
-    if (data.estatus_academico === "ACTIVO" && !data.periodo_academico) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Selecciona en qué cuatrimestre estás", path: ["periodo_academico"] })
-    }
+    validarConfirmacionMatricula(data, ctx)
+    validarPeriodoAcademico(data, ctx)
 })
 
 type RegistroEstudianteValues = z.infer<typeof registroEstudianteSchema>
 
-const registroEmpresaSchema = z.object({
-    correo: z.string().trim().toLowerCase().email("Correo inválido"),
-    password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres"),
+const registroEmpresaSchema = camposRegistroEmpresa.extend({
     confirmPassword: z.string(),
-    nombre_comercial: z.string().trim().min(2, "El nombre comercial es requerido"),
-    rfc: z.string().trim().toUpperCase()
-        .regex(/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/, "RFC inválido (Ej: XAXX010101000)")
-        .or(z.literal("")),
-    nombre: z.string().trim().min(2, "El nombre del contacto es requerido"),
-    apellidoPaterno: z.string().trim().min(2, "El apellido paterno es requerido"),
-    apellidoMaterno: z.string().trim().optional(),
-    cargo_contacto: z.string().trim().min(2, "El cargo es requerido"),
-    correoAnterior: z.string().optional(),
-    // Validación obligatoria de Términos y Aviso de Privacidad para Empresas
-    aceptaTerminos: z.boolean().refine(val => val === true, {
-        message: "La empresa debe aceptar el Aviso de Privacidad y los Términos del Servicio"
-    }),
-    // Consentimiento para avisos de postulantes afines
-    aceptaNotificacionesEmpleo: z.boolean(),
 }).superRefine((data, ctx) => {
     if (data.password !== data.confirmPassword) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Las contraseñas no coinciden", path: ["confirmPassword"] })
+        ctx.addIssue({ code: "custom", message: "Las contraseñas no coinciden", path: ["confirmPassword"] })
     }
 })
 
@@ -98,7 +74,7 @@ type RegistroEmpresaValues = z.infer<typeof registroEmpresaSchema>
 // ============================================================================
 const PASOS_ESTUDIANTE = [
     { id: 1, titulo: "Acceso", subtitulo: "Credenciales de ingreso", campos: ["correo", "password", "confirmPassword"] },
-    { id: 2, titulo: "Identidad", subtitulo: "Matrícula y nombre", campos: ["nombre", "apellidoPaterno", "apellidoMaterno", "matricula"] },
+    { id: 2, titulo: "Identidad", subtitulo: "Matrícula y nombre", campos: ["nombre", "apellidoPaterno", "apellidoMaterno", "matricula", "matriculaConfirmacion"] },
     { id: 3, titulo: "Academia & Privacidad", subtitulo: "Carrera y consentimiento legal", campos: ["carreraId", "estatus_academico", "periodo_academico", "aceptaTerminos"] },
 ]
 
@@ -106,6 +82,17 @@ const PASOS_EMPRESA = [
     { id: 1, titulo: "Acceso", subtitulo: "Cuenta corporativa", campos: ["correo", "password", "confirmPassword"] },
     { id: 2, titulo: "Empresa & Privacidad", subtitulo: "Datos fiscales y consentimiento", campos: ["nombre_comercial", "rfc", "nombre", "apellidoPaterno", "apellidoMaterno", "cargo_contacto", "aceptaTerminos"] },
 ]
+
+/**
+ * Lee el borrador del formulario sin contraseñas y lo vuelve a guardar así, por si una versión
+ * anterior las dejó en el navegador (HZ-20).
+ */
+function recuperarBorrador(clave: string) {
+    const borrador = leerBorradorRegistro(sessionStorage.getItem(clave))
+    if (borrador) sessionStorage.setItem(clave, JSON.stringify(borrador))
+    else sessionStorage.removeItem(clave)
+    return borrador
+}
 
 function RegistroContent() {
     const searchParams = useSearchParams()
@@ -116,6 +103,9 @@ function RegistroContent() {
     const [isNavigating, setIsNavigating] = useState(false)
     const [modalResumenLegalOpen, setModalResumenLegalOpen] = useState(false)
     const lastActionTime = useRef<number>(0)
+    // HZ-100: al llegar al último paso, el foco pasa a su título (el botón "Continuar" deja la página)
+    const tituloUltimoPaso = useRef<HTMLHeadingElement>(null)
+    const enfocarUltimoPaso = useRef(false)
     const router = useRouter()
 
     const isEmpresa = tipoRegistro === "empresa"
@@ -125,10 +115,9 @@ function RegistroContent() {
     const formEstudiante = useForm<RegistroEstudianteValues>({
         mode: "onTouched",
         resolver: zodResolver(registroEstudianteSchema) as any,
-        defaultValues: { 
+        defaultValues: {
             estatus_academico: "ACTIVO",
             aceptaTerminos: false,
-            aceptaNotificacionesEmpleo: true 
         }
     })
 
@@ -138,7 +127,6 @@ function RegistroContent() {
         resolver: zodResolver(registroEmpresaSchema) as any,
         defaultValues: {
             aceptaTerminos: false,
-            aceptaNotificacionesEmpleo: true
         }
     })
 
@@ -147,40 +135,23 @@ function RegistroContent() {
 
     const estatusSeleccionado = !isEmpresa ? formEstudiante.watch("estatus_academico") : null
     const aceptaTerminosValor = watch("aceptaTerminos")
-    const aceptaNotificacionesValor = watch("aceptaNotificacionesEmpleo")
 
-    // Sincronizar cache de navegación
+    // Sincronizar borrador de navegación: nunca trae la contraseña, se vuelve a escribir (HZ-20)
     useEffect(() => {
         setPasoActual(1)
         if (typeof window !== "undefined") {
             if (tipoRegistro === "estudiante") {
-                const cacheRaw = sessionStorage.getItem("registro_estudiante_cache")
-                if (cacheRaw) {
-                    try {
-                        const cache = JSON.parse(cacheRaw)
-                        cache.confirmPassword = cache.password
-                        formEstudiante.reset({ ...cache, aceptaTerminos: false })
-                    } catch {
-                        formEstudiante.reset({ estatus_academico: "ACTIVO", aceptaNotificacionesEmpleo: true })
-                    }
-                } else {
-                    formEstudiante.reset({ estatus_academico: "ACTIVO", aceptaNotificacionesEmpleo: true })
-                }
-                formEmpresa.reset({ aceptaNotificacionesEmpleo: true })
+                const borrador = recuperarBorrador(CACHE_REGISTRO_ESTUDIANTE) as Partial<RegistroEstudianteValues> | null
+                formEstudiante.reset(borrador
+                    ? { ...borrador, aceptaTerminos: false }
+                    : { estatus_academico: "ACTIVO" })
+                formEmpresa.reset({})
             } else {
-                const cacheRaw = sessionStorage.getItem("registro_empresa_cache")
-                if (cacheRaw) {
-                    try {
-                        const cache = JSON.parse(cacheRaw)
-                        cache.confirmPassword = cache.password
-                        formEmpresa.reset({ ...cache, aceptaTerminos: false })
-                    } catch {
-                        formEmpresa.reset({ aceptaNotificacionesEmpleo: true })
-                    }
-                } else {
-                    formEmpresa.reset({ aceptaNotificacionesEmpleo: true })
-                }
-                formEstudiante.reset({ estatus_academico: "ACTIVO", aceptaNotificacionesEmpleo: true })
+                const borrador = recuperarBorrador(CACHE_REGISTRO_EMPRESA) as Partial<RegistroEmpresaValues> | null
+                formEmpresa.reset(borrador
+                    ? { ...borrador, aceptaTerminos: false }
+                    : {})
+                formEstudiante.reset({ estatus_academico: "ACTIVO" })
             }
         }
     }, [tipoRegistro])
@@ -203,7 +174,7 @@ function RegistroContent() {
                 }
 
                 if (isEmpresa) {
-                    const verificacionCorreo = await verificarCorreoDisponibleRegistro(correo)
+                    const verificacionCorreo = await verificarCorreoDisponibleRegistro(correo, password)
                     if (!verificacionCorreo.disponible) {
                         if ("redirect" in verificacionCorreo && verificacionCorreo.redirect) {
                             router.push(verificacionCorreo.redirect)
@@ -222,11 +193,23 @@ function RegistroContent() {
             if (pasoActual < PASOS.length) {
                 const camposSiguientePaso = PASOS[pasoActual].campos as string[]
                 clearErrors(camposSiguientePaso)
+                if (pasoActual + 1 === PASOS.length) {
+                    // HZ-100: "Finalizar y Crear Cuenta" aparece donde estaba "Continuar". El freno de
+                    // manejarSubmit descarta el segundo clic de un doble clic, que caería sobre él.
+                    lastActionTime.current = Date.now()
+                    enfocarUltimoPaso.current = true
+                }
                 setPasoActual(prev => prev + 1)
             }
         }
         setIsNavigating(false);
     }
+
+    useEffect(() => {
+        if (!enfocarUltimoPaso.current) return
+        enfocarUltimoPaso.current = false
+        tituloUltimoPaso.current?.focus()
+    }, [pasoActual])
 
     const retrocederPaso = () => {
         if (pasoActual > 1) setPasoActual(prev => prev - 1)
@@ -271,13 +254,12 @@ function RegistroContent() {
 
             if (respuesta.redirect) {
                 if (typeof window !== "undefined") {
-                    sessionStorage.setItem("registro_estudiante_cache", JSON.stringify(data))
+                    sessionStorage.setItem(CACHE_REGISTRO_ESTUDIANTE, JSON.stringify(prepararBorradorRegistro(data)))
                 }
                 router.push(respuesta.redirect)
             } else {
                 toast.success("¡Bienvenido a Joby!", { description: "Revisa tu correo para el código de verificación." })
-                const redirectSuffix = redirectUrl ? `?redirect=${encodeURIComponent(redirectUrl)}` : ""
-                router.push(`/login${redirectSuffix}`)
+                router.push(rutaConRedirect("/login", redirectUrl))
             }
         } catch (error) {
             console.error("Error al registrar estudiante:", error)
@@ -306,7 +288,7 @@ function RegistroContent() {
 
             if (respuesta.redirect) {
                 if (typeof window !== "undefined") {
-                    sessionStorage.setItem("registro_empresa_cache", JSON.stringify(data))
+                    sessionStorage.setItem(CACHE_REGISTRO_EMPRESA, JSON.stringify(prepararBorradorRegistro(data)))
                 }
                 router.push(respuesta.redirect)
             } else {
@@ -342,7 +324,7 @@ function RegistroContent() {
                 <div className="flex items-center gap-3">
                     <span className="text-xs text-slate-500 hidden sm:inline">¿Ya tienes cuenta?</span>
                     <Link 
-                        href={isEmpresa ? "/login?tipo=empresa" : "/login"} 
+                        href={isEmpresa ? "/login?tipo=empresa" : rutaConRedirect("/login", searchParams.get("redirect"))} 
                         className={`text-xs sm:text-sm font-bold px-3.5 py-1.5 rounded-xl border transition-all ${
                             isEmpresa 
                                 ? 'border-indigo-200 text-indigo-700 bg-indigo-50/50 hover:bg-indigo-100/70' 
@@ -456,7 +438,6 @@ function RegistroContent() {
 
                     {/* ===== FORMULARIO INTERACTIVO ===== */}
                     <form key={tipoRegistro} onSubmit={manejarSubmit} className="space-y-6">
-                        <input type="hidden" {...register("correoAnterior")} />
 
                         {/* ======================================================== */}
                         {/* PASO 1: CUENTA Y ACCESO */}
@@ -550,8 +531,28 @@ function RegistroContent() {
                                     </div>
                                     <div className="space-y-2">
                                         <Label htmlFor="matricula" className="text-xs font-bold text-slate-700">Matrícula Universitaria (10 dígitos) *</Label>
-                                        <Input id="matricula" placeholder="Ej. 2300012345" {...register("matricula")} className="h-11 rounded-xl text-sm" />
+                                        <Input id="matricula" inputMode="numeric" autoComplete="off" placeholder="Ej. 2300012345" {...register("matricula")} className="h-11 rounded-xl text-sm" />
                                         {errors.matricula && <p className="text-xs text-rose-500 font-medium">{(errors.matricula as any).message}</p>}
+                                    </div>
+                                </div>
+
+                                {/* RN-CTA-20: se escribe dos veces, sin pegar; después solo la escuela la corrige */}
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="space-y-2 md:col-start-2">
+                                        <Label htmlFor="matriculaConfirmacion" className="text-xs font-bold text-slate-700">Confirma tu matrícula *</Label>
+                                        <Input
+                                            id="matriculaConfirmacion"
+                                            inputMode="numeric"
+                                            autoComplete="off"
+                                            placeholder="Escríbela otra vez"
+                                            onPaste={(e) => e.preventDefault()}
+                                            onDrop={(e) => e.preventDefault()}
+                                            {...register("matriculaConfirmacion")}
+                                            className="h-11 rounded-xl text-sm"
+                                        />
+                                        {errors.matriculaConfirmacion
+                                            ? <p className="text-xs text-rose-500 font-medium">{String(errors.matriculaConfirmacion.message ?? "")}</p>
+                                            : <p className="text-xs text-slate-500">Revísala bien: después solo la escuela puede cambiarla.</p>}
                                     </div>
                                 </div>
                             </div>
@@ -563,7 +564,7 @@ function RegistroContent() {
                         {!isEmpresa && (
                             <div className={`space-y-5 animate-in fade-in duration-300 ${pasoActual === 3 ? "" : "hidden"}`}>
                                 <div className="space-y-1 pb-2 border-b border-slate-100">
-                                    <h2 className="text-base font-bold text-slate-900">Perfil Académico y Privacidad</h2>
+                                    <h2 ref={tituloUltimoPaso} tabIndex={-1} className="text-base font-bold text-slate-900 outline-none">Perfil Académico y Privacidad</h2>
                                     <p className="text-xs text-slate-500">Selecciona tu carrera y define tus preferencias de privacidad.</p>
                                 </div>
 
@@ -608,7 +609,7 @@ function RegistroContent() {
                                                 className="flex h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                                             >
                                                 <option value="">Selecciona...</option>
-                                                {[...Array(11)].map((_, i) => (
+                                                {[...Array(CUATRIMESTRE_MAXIMO)].map((_, i) => (
                                                     <option key={i + 1} value={i + 1}>{i + 1}º Cuatrimestre</option>
                                                 ))}
                                             </select>
@@ -617,40 +618,7 @@ function RegistroContent() {
                                     )}
                                 </div>
 
-                                {/* TARJETA DE ALERTAS INTELIGENTES DE EMPLEO (>= 50% MATCH) */}
-                                <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 to-teal-50/40 p-4.5 transition-all">
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div className="flex items-start gap-3">
-                                            <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 mt-0.5 shadow-sm">
-                                                <Sparkles className="w-4 h-4" />
-                                            </div>
-                                            <div>
-                                                <div className="flex items-center gap-2">
-                                                    <h3 className="text-xs sm:text-sm font-bold text-slate-900">
-                                                        Alertas inteligentes de vacantes afines
-                                                    </h3>
-                                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-200/60 text-emerald-800">
-                                                        Match ≥ 50%
-                                                    </span>
-                                                </div>
-                                                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                                                    Solo te notificaremos y mandaremos correo cuando una empresa publique una vacante que tenga <strong>50% o más de afinidad</strong> con tu carrera y habilidades. Cero spam de puestos que no te interesan.
-                                                </p>
-                                            </div>
-                                        </div>
-
-                                        {/* Toggle interactivo */}
-                                        <label className="relative inline-flex items-center cursor-pointer flex-shrink-0 mt-1">
-                                            <input 
-                                                type="checkbox" 
-                                                {...register("aceptaNotificacionesEmpleo")}
-                                                className="sr-only peer"
-                                            />
-                                            <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
-                                        </label>
-                                    </div>
-                                </div>
-
+                                {/* RN-NOT-07 (DEC-057, KAN-43): sin interruptores de alertas; en el MVP no hay preferencias de correo */}
                                 {/* CHECKBOX OBLIGATORIO: AVISO DE PRIVACIDAD Y TÉRMINOS */}
                                 <div className="pt-2">
                                     <div className="flex items-start gap-3 p-4 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 transition-colors">
@@ -670,7 +638,7 @@ function RegistroContent() {
                                             <Link href="/terminos-y-condiciones" target="_blank" className="font-bold text-emerald-700 underline hover:text-emerald-800">
                                                 Términos y Condiciones
                                             </Link>{" "}
-                                            de Joby UT Chetumal. Autorizo el tratamiento de mis datos académicos y curriculares para la intermediación laboral (LFPDPPP 2025).
+                                            de Joby UT Chetumal. Autorizo el tratamiento de mis datos académicos y curriculares para la intermediación laboral.
                                         </label>
                                     </div>
                                     {errors.aceptaTerminos && (
@@ -688,7 +656,7 @@ function RegistroContent() {
                         {isEmpresa && (
                             <div className={`space-y-5 animate-in fade-in duration-300 ${pasoActual === 2 ? "" : "hidden"}`}>
                                 <div className="space-y-1 pb-2 border-b border-slate-100">
-                                    <h2 className="text-base font-bold text-slate-900">Datos Corporativos y Privacidad</h2>
+                                    <h2 ref={tituloUltimoPaso} tabIndex={-1} className="text-base font-bold text-slate-900 outline-none">Datos Corporativos y Privacidad</h2>
                                     <p className="text-xs text-slate-500">Información para validar la legalidad de la empresa y contacto de reclutamiento.</p>
                                 </div>
 
@@ -735,33 +703,7 @@ function RegistroContent() {
                                     </div>
                                 </div>
 
-                                {/* TARJETA DE ALERTAS PARA EMPRESAS */}
-                                <div className="rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 to-blue-50/40 p-4 transition-all">
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div className="flex items-start gap-3">
-                                            <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 mt-0.5 shadow-sm">
-                                                <Bell className="w-4 h-4" />
-                                            </div>
-                                            <div>
-                                                <h3 className="text-xs sm:text-sm font-bold text-slate-900">
-                                                    Avisos sobre candidatos altamente calificados
-                                                </h3>
-                                                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                                                    Recibe alertas cuando un egresado o practicante con alto match postule a tus vacantes o cuando la universidad publique eventos de reclutamiento.
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <label className="relative inline-flex items-center cursor-pointer flex-shrink-0 mt-1">
-                                            <input 
-                                                type="checkbox" 
-                                                {...register("aceptaNotificacionesEmpleo")}
-                                                className="sr-only peer"
-                                            />
-                                            <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                                        </label>
-                                    </div>
-                                </div>
-
+                                {/* RN-NOT-07 (DEC-057, KAN-43): sin interruptores de alertas */}
                                 {/* CHECKBOX OBLIGATORIO: AVISO Y TÉRMINOS PARA EMPRESAS */}
                                 <div className="pt-2">
                                     <div className="flex items-start gap-3 p-4 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 transition-colors">
@@ -781,7 +723,7 @@ function RegistroContent() {
                                             <Link href="/terminos-y-condiciones" target="_blank" className="font-bold text-indigo-700 underline hover:text-indigo-800">
                                                 Términos y Condiciones
                                             </Link>{" "}
-                                            de Joby. Me comprometo a publicar ofertas reales sin cobro alguno a los postulantes y a respetar la confidencialidad de sus datos curriculares (LFPDPPP 2025).
+                                            de Joby. Me comprometo a publicar ofertas reales sin cobro alguno a los postulantes y a respetar la confidencialidad de sus datos curriculares.
                                         </label>
                                     </div>
                                     {errors.aceptaTerminos && (
@@ -809,8 +751,12 @@ function RegistroContent() {
                                 <ArrowLeft className="w-4 h-4 mr-1.5" /> Atrás
                             </Button>
 
+                            {/* HZ-100: con su propia `key` cada uno es otro elemento. Si React reutilizara el
+                                de "Continuar", al llegar al último paso se volvería de enviar durante el mismo
+                                clic y crearía la cuenta sin mostrar ese paso. */}
                             {pasoActual < PASOS.length ? (
                                 <Button
+                                    key="continuar"
                                     type="button"
                                     onClick={avanzarPaso}
                                     disabled={isNavigating}
@@ -824,6 +770,7 @@ function RegistroContent() {
                                 </Button>
                             ) : (
                                 <Button
+                                    key="finalizar"
                                     type="submit"
                                     disabled={
                                         isNavigating || 
@@ -858,8 +805,6 @@ function RegistroContent() {
                     <Link href="/terminos-y-condiciones" target="_blank" className="hover:text-slate-600 transition-colors flex items-center gap-1">
                         <FileText className="w-3 h-3" /> Términos del Servicio
                     </Link>
-                    <span>•</span>
-                    <span>Secretaría Anticorrupción y Buen Gobierno</span>
                 </div>
             </main>
         </div>

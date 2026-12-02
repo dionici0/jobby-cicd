@@ -50,7 +50,7 @@ export async function crearPostulacion(input: unknown): Promise<ActionResult<{ i
 [List the write/API surface if applicable:
 
 - **Server Actions** (`src/actions/*`) for form submits and mutations — name + input/output type
-- **Route Handlers** (`src/app/api/**/route.ts`) for AI, QR, device, and cron — e.g. `POST /api/cv-optimize`
+- **Route Handlers** (`src/app/api/**/route.ts`) for AI, QR, device, and cron — e.g. `POST /api/cv-assistant`
 - Brief description and request/response format references (services.md)]
 
 ## Integration Points

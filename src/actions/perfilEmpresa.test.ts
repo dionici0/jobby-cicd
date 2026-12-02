@@ -14,6 +14,7 @@ type ConstanciaParaEnvio = Pick<DocumentoVerificacionEmpresa, "archivoSubidoAt" 
 type TransaccionPerfil = {
     empresa: { updateMany: ActualizarEmpresa };
     documentoVerificacionEmpresa: { updateMany: ActualizarDocumentos; upsert: GuardarDocumento };
+    bitacoraAdmin: { create: (args: Prisma.BitacoraAdminCreateArgs) => Promise<unknown> };
 };
 
 const mocks = vi.hoisted(() => ({
@@ -26,12 +27,16 @@ const mocks = vi.hoisted(() => ({
     guardarDocumento: vi.fn<GuardarDocumento>(),
     findDocumento: vi.fn<(args: Prisma.DocumentoVerificacionEmpresaFindUniqueArgs) => Promise<ConstanciaParaEnvio | null>>(),
     transaccion: vi.fn<(callback: (tx: TransaccionPerfil) => Promise<boolean>) => Promise<boolean>>(),
+    bitacora: vi.fn<(args: Prisma.BitacoraAdminCreateArgs) => Promise<unknown>>(),
     validarImagen: vi.fn<typeof validarImagenSegura>(),
     validarPdf: vi.fn<typeof validarPdfSeguro>(),
     guardarArchivo: vi.fn<typeof guardarArchivo>(),
     eliminarArchivo: vi.fn<typeof eliminarArchivo>(),
     revalidatePath: vi.fn<typeof revalidatePath>(),
+    avisarAdmins: vi.fn<(tx: unknown, solicitud: { empresaId: number; nombreComercial: string | null; reenvio: boolean; enviadaAt: Date }) => Promise<number>>(),
 }));
+
+vi.mock("@/lib/notificaciones/solicitudEmpresa", () => ({ avisarSolicitudAAdmins: mocks.avisarAdmins }));
 
 vi.mock("@/lib/session", () => ({ getSession: mocks.getSession }));
 vi.mock("@/lib/prisma", () => ({
@@ -53,6 +58,7 @@ vi.mock("@/lib/uploadService", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 
 import * as auth from "@/lib/auth/requireUser";
+import { huellaImagen } from "@/lib/empresas/cambiosPerfilPublico";
 import {
     actualizarBannerEmpresa,
     actualizarLogoEmpresa,
@@ -65,10 +71,12 @@ import {
     guardarPaso1Empresa,
     guardarPaso2Empresa,
     guardarPaso3Empresa,
+    guardarTelefonoEmpresa,
 } from "./perfilEmpresa";
 
 const FECHA = new Date("2026-06-15T12:00:00Z");
 const FOTO_PROPIA = "https://archivos.example.test/empresa-19/propia.png";
+const OTRA_FOTO = "https://archivos.example.test/empresa-19/otra.png";
 const ARCHIVO_NUEVO = "data:image/png;base64,bnVldmE=";
 const DATOS_LEGALES = {
     rfc: "AAA010101AAA",
@@ -100,7 +108,7 @@ function empresaFixture(estatus: EstatusEmpresa = "SIN_ENVIAR"): Empresa {
         contactoAutorizadoAt: FECHA,
         fotos_empresa: [FOTO_PROPIA],
         estatus_verificacion: estatus,
-        motivo_rechazo: null,
+        motivo_rechazo: null, primeraAprobacionAt: null, estatusAntesDeSuspension: null, suspendidaAt: null, solicitudEnviadaAt: null, resumenPostulacionesHasta: null,
         createdAt: FECHA,
         updatedAt: FECHA,
     };
@@ -111,7 +119,7 @@ function usuarioFixture(empresa: Empresa | null = empresaFixture()): UsuarioAute
         id: 7,
         correo: "empresa@example.test",
         rol: "EMPRESA",
-        activo: true,
+        estadoCuenta: "ACTIVA" as const,
         verifiedAt: FECHA,
         deletedAt: null,
         estudiante: null,
@@ -129,6 +137,10 @@ function documentoFixture(): DocumentoVerificacionEmpresa {
         resultado: "PENDIENTE",
         revisadaAt: null,
         revisadaPorId: null,
+        validadaBase64: null,
+        validadaSubidaAt: null,
+        validadaRevisadaAt: null,
+        validadaSha256: null,
     };
 }
 
@@ -175,24 +187,45 @@ const CARGAS = [
     { nombre: "actualizarBannerEmpresa", campo: "banner", ejecutar: actualizarBannerEmpresa, maxBytes: 3 * 1024 * 1024 },
     { nombre: "agregarFotoEmpresa", campo: "foto", ejecutar: agregarFotoEmpresa, maxBytes: 3 * 1024 * 1024 },
 ];
-const ACCIONES_EDICION = [
+/** Datos de verificación: solo antes de aprobarse o en correcciones (DEC-017). */
+const ACCIONES_VERIFICACION = [
     { nombre: "guardarPaso1Empresa", ejecutar: () => guardarPaso1Empresa(DATOS_LEGALES) },
     { nombre: "guardarPaso2Empresa", ejecutar: () => guardarPaso2Empresa(DATOS_CONTACTO) },
+    ...CARGAS.filter(({ campo }) => campo === "constanciaFiscal")
+        .map(({ nombre, campo, ejecutar }) => ({ nombre, ejecutar: () => ejecutar(formularioArchivo(campo)) })),
+];
+/** Perfil público: también la aprobada (RN-EMP-11). */
+const ACCIONES_PERFIL_PUBLICO = [
     { nombre: "guardarPaso3Empresa", ejecutar: () => guardarPaso3Empresa({ descripcion: "Servicios profesionales" }) },
-    ...CARGAS.map(({ nombre, campo, ejecutar }) => ({ nombre, ejecutar: () => ejecutar(formularioArchivo(campo)) })),
-    { nombre: "eliminarLogoEmpresa", ejecutar: eliminarLogoEmpresa },
+    { nombre: "guardarTelefonoEmpresa", ejecutar: () => guardarTelefonoEmpresa({ telefono_contacto: "9837654321" }) },
+    ...CARGAS.filter(({ campo }) => campo !== "constanciaFiscal")
+        .map(({ nombre, campo, ejecutar }) => ({ nombre, ejecutar: () => ejecutar(formularioArchivo(campo)) })),
     { nombre: "eliminarBannerEmpresa", ejecutar: eliminarBannerEmpresa },
     { nombre: "eliminarFotoEmpresa", ejecutar: () => eliminarFotoEmpresa(FOTO_PROPIA) },
+];
+const ACCIONES_EDICION = [
+    ...ACCIONES_VERIFICACION,
+    ...ACCIONES_PERFIL_PUBLICO,
+    { nombre: "eliminarLogoEmpresa", ejecutar: eliminarLogoEmpresa },
 ];
 const TODAS_LAS_ACCIONES = [
     ...ACCIONES_EDICION,
     { nombre: "enviarSolicitudVerificacion", ejecutar: enviarSolicitudVerificacion },
 ];
+// RN-EMP-13 (DEC-016): en revisión la empresa no edita nada, ni llamando a la acción directo
 const ESTADOS_D05 = [
     { estado: "SIN_ENVIAR", editable: true },
     { estado: "REQUIERE_CAMBIOS", editable: true },
-    { estado: "PENDIENTE", editable: true },
+    { estado: "PENDIENTE", editable: false },
     { estado: "APROBADA", editable: false },
+    { estado: "RECHAZADA", editable: false },
+    { estado: "SUSPENDIDA", editable: false },
+] as const;
+const ESTADOS_PERFIL_PUBLICO = [
+    { estado: "SIN_ENVIAR", editable: true },
+    { estado: "REQUIERE_CAMBIOS", editable: true },
+    { estado: "PENDIENTE", editable: false },
+    { estado: "APROBADA", editable: true },
     { estado: "RECHAZADA", editable: false },
     { estado: "SUSPENDIDA", editable: false },
 ] as const;
@@ -201,9 +234,9 @@ const CASOS_NO_AUTORIZADOS = [
     { nombre: "usuario inexistente", preparar: () => mocks.findUsuario.mockResolvedValue(null) },
     { nombre: "rol ADMIN con perfil empresarial", preparar: () => mocks.findUsuario.mockResolvedValue({ ...usuarioFixture(), rol: "ADMIN" }) },
     { nombre: "rol ESTUDIANTE con perfil empresarial", preparar: () => mocks.findUsuario.mockResolvedValue({ ...usuarioFixture(), rol: "ESTUDIANTE" }) },
-    { nombre: "cuenta inactiva", preparar: () => mocks.findUsuario.mockResolvedValue({ ...usuarioFixture(), activo: false }) },
-    { nombre: "cuenta eliminada", preparar: () => mocks.findUsuario.mockResolvedValue({ ...usuarioFixture(), deletedAt: FECHA }) },
-    { nombre: "correo sin verificar", preparar: () => mocks.findUsuario.mockResolvedValue({ ...usuarioFixture(), verifiedAt: null }) },
+    { nombre: "cuenta inactiva", preparar: () => mocks.findUsuario.mockResolvedValue({ ...usuarioFixture(), estadoCuenta: "DESACTIVADA" as const }) },
+    { nombre: "cuenta eliminada", preparar: () => mocks.findUsuario.mockResolvedValue({ ...usuarioFixture(), deletedAt: FECHA, estadoCuenta: "BAJA_SOLICITADA" as const }) },
+    { nombre: "correo sin verificar", preparar: () => mocks.findUsuario.mockResolvedValue({ ...usuarioFixture(), verifiedAt: null, estadoCuenta: "PENDIENTE" as const }) },
 ];
 
 beforeEach(() => {
@@ -220,6 +253,7 @@ beforeEach(() => {
     mocks.transaccion.mockImplementation(async (callback) => callback({
         empresa: { updateMany: mocks.actualizarEmpresaEnTx },
         documentoVerificacionEmpresa: { updateMany: mocks.invalidarDocumentos, upsert: mocks.guardarDocumento },
+        bitacoraAdmin: { create: mocks.bitacora },
     }));
     mocks.validarImagen.mockResolvedValue({ valido: true, buffer: Buffer.from("imagen"), mimeType: "image/png" });
     mocks.validarPdf.mockResolvedValue({ valido: true, buffer: Buffer.from("%PDF-") });
@@ -257,39 +291,166 @@ describe.each(TODAS_LAS_ACCIONES)("autorizacion de $nombre", ({ ejecutar }) => {
     });
 });
 
-describe.each(ACCIONES_EDICION)("D05 en $nombre", ({ ejecutar }) => {
+async function comprobarEdicionSegunEstado(ejecutar: () => Promise<unknown>, estado: EstatusEmpresa, editable: boolean) {
+    const leerFormulario = vi.spyOn(FormData.prototype, "get");
+    const leerArchivo = vi.spyOn(File.prototype, "arrayBuffer");
+
+    const resultado = await ejecutar();
+
+    if (!editable) {
+        expect(resultado).toEqual({ error: "No puedes editar el perfil en el estado actual de la empresa." });
+        expect(leerFormulario).not.toHaveBeenCalled();
+        expect(leerArchivo).not.toHaveBeenCalled();
+        expectSinEfectos();
+        return;
+    }
+
+    expect(resultado).toMatchObject({ success: true });
+    expect(auth.getUsuarioAutenticado).toHaveBeenCalledExactlyOnceWith({
+        rolesPermitidos: ["EMPRESA"], incluirDetalles: false,
+    });
+    expect(mocks.findUsuario).toHaveBeenCalledExactlyOnceWith({
+        where: { id: 7 },
+        select: {
+            id: true, correo: true, rol: true, estadoCuenta: true, verifiedAt: true, deletedAt: true,
+            estudiante: true, empresa: true, admin: true,
+        },
+    });
+    const escrituras = [...mocks.actualizarEmpresa.mock.calls, ...mocks.actualizarEmpresaEnTx.mock.calls];
+    expect(escrituras).toHaveLength(1);
+    expect(escrituras[0][0].where).toMatchObject({
+        id: 19, usuarioId: 7, estatus_verificacion: estado, updatedAt: FECHA,
+    });
+    expectVistasPerfilActualizadas();
+}
+
+describe.each(ACCIONES_VERIFICACION)("D05 y RN-EMP-13 en $nombre (datos de verificación)", ({ ejecutar }) => {
     it.each(ESTADOS_D05)("estado $estado: editable=$editable", async ({ estado, editable }) => {
         mocks.findUsuario.mockResolvedValue(usuarioFixture(empresaFixture(estado)));
-        const leerFormulario = vi.spyOn(FormData.prototype, "get");
-        const leerArchivo = vi.spyOn(File.prototype, "arrayBuffer");
+        await comprobarEdicionSegunEstado(ejecutar, estado, editable);
+    });
+});
 
-        const resultado = await ejecutar();
+describe.each(ACCIONES_PERFIL_PUBLICO)("RN-EMP-11 y RN-EMP-13 en $nombre (perfil público)", ({ ejecutar }) => {
+    it.each(ESTADOS_PERFIL_PUBLICO)("estado $estado: editable=$editable", async ({ estado, editable }) => {
+        mocks.findUsuario.mockResolvedValue(usuarioFixture({ ...empresaFixture(estado), fotos_empresa: [FOTO_PROPIA, OTRA_FOTO] }));
+        await comprobarEdicionSegunEstado(ejecutar, estado, editable);
+    });
+});
 
-        if (!editable) {
-            expect(resultado).toEqual({ error: "No puedes editar el perfil en el estado actual de la empresa." });
-            expect(leerFormulario).not.toHaveBeenCalled();
-            expect(leerArchivo).not.toHaveBeenCalled();
-            expectSinEfectos();
-            return;
+describe("RN-EMP-11 la aprobada reemplaza, pero no quita (DEC-017, DEC-070)", () => {
+    beforeEach(() => mocks.findUsuario.mockResolvedValue(usuarioFixture(empresaFixture("APROBADA"))));
+
+    it("RN-EMP-11 no guarda la descripción vacía", async () => {
+        expect(await guardarPaso3Empresa({ descripcion: "   ", sitio_web: "https://example.test" }))
+            .toEqual({ error: "Tu empresa está verificada: la descripción no puede quedar vacía." });
+        expectSinEfectos();
+    });
+
+    it("RN-EMP-11 no quita el logo, aunque llamen a la acción directo", async () => {
+        expect(await eliminarLogoEmpresa()).toEqual({ error: "Tu empresa está verificada: puedes cambiar el logo, pero no quitarlo." });
+        expectSinEfectos();
+    });
+
+    it("RN-EMP-11 no borra su única foto; con una nueva subida, sí la anterior (DEC-070)", async () => {
+        expect(await eliminarFotoEmpresa(FOTO_PROPIA))
+            .toEqual({ error: "Tu empresa está verificada: debe quedar al menos una foto. Sube la nueva antes de quitar la última." });
+        expectSinEfectos();
+
+        mocks.findUsuario.mockResolvedValue(usuarioFixture({ ...empresaFixture("APROBADA"), fotos_empresa: [FOTO_PROPIA, OTRA_FOTO] }));
+        expect(await eliminarFotoEmpresa(FOTO_PROPIA)).toEqual({ success: true });
+        expect(mocks.actualizarEmpresa).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            where: expect.objectContaining({ estatus_verificacion: "APROBADA", fotos_empresa: { equals: [FOTO_PROPIA, OTRA_FOTO] } }),
+            data: { fotos_empresa: [OTRA_FOTO] },
+        }));
+    });
+
+    it("RN-EMP-11 reemplaza el logo y sigue aprobada: no cambia su estado", async () => {
+        expect(await actualizarLogoEmpresa(formularioArchivo("logo"))).toEqual({ success: true });
+        expect(mocks.actualizarEmpresa).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ data: { logo_url: ARCHIVO_NUEVO } }));
+    });
+
+    it("RN-EMP-11 el teléfono se cambia sin tocar el contacto autorizado", async () => {
+        expect(await guardarTelefonoEmpresa({ telefono_contacto: " 9837654321 ", nombre: "Otra", contactoAutorizado: false })).toEqual({ success: true });
+        expect(mocks.actualizarEmpresa).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ data: { telefono_contacto: "9837654321" } }));
+        mocks.actualizarEmpresa.mockClear();
+        expect(await guardarTelefonoEmpresa({ telefono_contacto: "" })).toEqual({ success: true });
+        expect(mocks.actualizarEmpresa).toHaveBeenCalledWith(expect.objectContaining({ data: { telefono_contacto: null } }));
+    });
+
+    it("RN-EMP-11 rechaza un teléfono que no tiene 10 dígitos", async () => {
+        expect(await guardarTelefonoEmpresa({ telefono_contacto: "12345" })).toEqual({ error: "El teléfono debe tener 10 dígitos." });
+        expectSinEfectos();
+    });
+
+    it("RN-EMP-11 los datos de verificación siguen bloqueados para la aprobada", async () => {
+        for (const ejecutar of [() => guardarPaso1Empresa(DATOS_LEGALES), () => guardarPaso2Empresa(DATOS_CONTACTO)]) {
+            expect(await ejecutar()).toEqual({ error: "No puedes editar el perfil en el estado actual de la empresa." });
         }
+        expectSinEfectos();
+    });
+});
 
-        expect(resultado).toMatchObject({ success: true });
-        expect(auth.getUsuarioAutenticado).toHaveBeenCalledExactlyOnceWith({
-            rolesPermitidos: ["EMPRESA"], incluirDetalles: false,
+describe("DEC-092 registro de cambios del perfil público", () => {
+    const yaAprobada = (cambios: Partial<Empresa> = {}) =>
+        ({ ...empresaFixture("APROBADA"), primeraAprobacionAt: new Date("2026-10-01T12:00:00Z"), ...cambios });
+
+    it("DEC-092 la que ya fue aprobada deja en la bitácora qué cambió de sus textos, en la misma operación", async () => {
+        mocks.findUsuario.mockResolvedValue(usuarioFixture(yaAprobada()));
+        expect(await guardarPaso3Empresa({ descripcion: "Hotel boutique en Bacalar", sitio_web: "https://hotel.test" })).toEqual({ success: true });
+
+        expect(mocks.actualizarEmpresa).not.toHaveBeenCalled();
+        expect(mocks.actualizarEmpresaEnTx).toHaveBeenCalledWith(expect.objectContaining({
+            data: { descripcion: "Hotel boutique en Bacalar", sitio_web: "https://hotel.test", enlaces: { linkedin: "", facebook: "" } },
+        }));
+        expect(mocks.bitacora).toHaveBeenCalledExactlyOnceWith({ data: expect.objectContaining({
+            actorTipo: "EMPRESA", accion: "EMPRESA_PERFIL_PUBLICO_EDITADO", objetivoTipo: "EMPRESA", objetivoId: 19,
+            antes: { descripcion: "Empresa dedicada a servicios profesionales.", sitioWeb: null },
+            despues: { descripcion: "Hotel boutique en Bacalar", sitioWeb: "https://hotel.test" },
+        }) });
+    });
+
+    it("DEC-092 de las imágenes guarda la huella, no la imagen", async () => {
+        mocks.findUsuario.mockResolvedValue(usuarioFixture(yaAprobada()));
+        expect(await actualizarLogoEmpresa(formularioArchivo("logo"))).toEqual({ success: true });
+        const { despues } = mocks.bitacora.mock.calls[0][0].data as { despues: Record<string, string> };
+        expect(despues.logo).toBe(huellaImagen(ARCHIVO_NUEVO));
+        expect(JSON.stringify(mocks.bitacora.mock.calls[0][0])).not.toContain("bnVldmE=");
+
+        mocks.bitacora.mockClear();
+        expect(await agregarFotoEmpresa(formularioArchivo("foto"))).toMatchObject({ success: true });
+        expect(mocks.bitacora.mock.calls[0][0].data).toMatchObject({
+            antes: { fotos: 1 }, despues: { fotos: 2, fotoAgregada: huellaImagen(ARCHIVO_NUEVO) },
         });
-        expect(mocks.findUsuario).toHaveBeenCalledExactlyOnceWith({
-            where: { id: 7 },
-            select: {
-                id: true, correo: true, rol: true, activo: true, verifiedAt: true, deletedAt: true,
-                estudiante: true, empresa: true, admin: true,
-            },
-        });
-        const escrituras = [...mocks.actualizarEmpresa.mock.calls, ...mocks.actualizarEmpresaEnTx.mock.calls];
-        expect(escrituras).toHaveLength(1);
-        expect(escrituras[0][0].where).toMatchObject({
-            id: 19, usuarioId: 7, estatus_verificacion: estado, updatedAt: FECHA,
-        });
-        expectVistasPerfilActualizadas();
+    });
+
+    it("DEC-092 si no cambió nada, o nunca fue aprobada, no escribe en la bitácora", async () => {
+        mocks.findUsuario.mockResolvedValue(usuarioFixture(yaAprobada({ telefono_contacto: "9831234567" })));
+        expect(await guardarTelefonoEmpresa({ telefono_contacto: "9831234567" })).toEqual({ success: true });
+        mocks.findUsuario.mockResolvedValue(usuarioFixture(empresaFixture("SIN_ENVIAR")));
+        expect(await guardarTelefonoEmpresa({ telefono_contacto: "9830000000" })).toEqual({ success: true });
+
+        expect(mocks.bitacora).not.toHaveBeenCalled();
+        expect(mocks.transaccion).not.toHaveBeenCalled();
+    });
+
+    it("DEC-092 si la empresa cambió mientras tanto, no queda registro de un cambio que no se guardó", async () => {
+        mocks.findUsuario.mockResolvedValue(usuarioFixture(yaAprobada()));
+        mocks.actualizarEmpresaEnTx.mockResolvedValue({ count: 0 });
+        expect(await guardarTelefonoEmpresa({ telefono_contacto: "9837654321" })).toHaveProperty("error");
+        expect(mocks.bitacora).not.toHaveBeenCalled();
+    });
+});
+
+describe("eliminarLogoEmpresa antes de aprobarse", () => {
+    it.each(["SIN_ENVIAR", "REQUIERE_CAMBIOS"] as const)("estado %s: puede quitar el logo", async (estado) => {
+        mocks.findUsuario.mockResolvedValue(usuarioFixture(empresaFixture(estado)));
+        await comprobarEdicionSegunEstado(eliminarLogoEmpresa, estado, true);
+    });
+
+    it.each(["PENDIENTE", "RECHAZADA", "SUSPENDIDA"] as const)("estado %s: no edita", async (estado) => {
+        mocks.findUsuario.mockResolvedValue(usuarioFixture(empresaFixture(estado)));
+        await comprobarEdicionSegunEstado(eliminarLogoEmpresa, estado, false);
     });
 });
 
@@ -590,6 +751,14 @@ describe("medios de la empresa", () => {
         expectSinEfectos();
     });
 
+    it("HZ-115 la primera foto de una empresa sin fotos se condiciona a la lista vacía o NULL", async () => {
+        mocks.findUsuario.mockResolvedValue(usuarioFixture({ ...empresaFixture(), fotos_empresa: [] }));
+        expect(await agregarFotoEmpresa(formularioArchivo("foto"))).toEqual({ success: true, url: ARCHIVO_NUEVO });
+        const where = mocks.actualizarEmpresa.mock.calls[0][0].where;
+        expect(where?.OR).toEqual([{ fotos_empresa: { equals: null } }, { fotos_empresa: { isEmpty: true } }]);
+        expect(where).not.toHaveProperty("fotos_empresa");
+    });
+
     it("condiciona la carga a la lista observada y conserva la URL de respuesta", async () => {
         expect(await agregarFotoEmpresa(formularioArchivo("foto"))).toEqual({ success: true, url: ARCHIVO_NUEVO });
         expect(mocks.actualizarEmpresa).toHaveBeenCalledWith(expect.objectContaining({
@@ -611,11 +780,29 @@ describe("enviarSolicitudVerificacion", () => {
         }
 
         expect(resultado).toEqual({ success: true });
-        expect(mocks.actualizarEmpresa).toHaveBeenCalledExactlyOnceWith({
+        // RN-ADM-10 (DEC-051): guarda la fecha del envío o reenvío
+        expect(mocks.actualizarEmpresaEnTx).toHaveBeenCalledExactlyOnceWith({
             where: { id: 19, usuarioId: 7, estatus_verificacion: estado, updatedAt: FECHA },
-            data: { estatus_verificacion: "PENDIENTE", motivo_rechazo: null },
+            data: { estatus_verificacion: "PENDIENTE", motivo_rechazo: null, solicitudEnviadaAt: expect.any(Date) },
+        });
+        // RN-ADM-07 (DEC-050): el envío queda en la bitácora, hecho por la empresa
+        expect(mocks.bitacora).toHaveBeenCalledExactlyOnceWith({ data: {
+            actorTipo: "EMPRESA", adminId: null, actorNombre: null, accion: "SOLICITUD_ENVIADA", objetivoTipo: "EMPRESA",
+            objetivoId: 19, motivo: null, antes: { estatus: estado }, despues: { estatus: "PENDIENTE" },
+        } });
+        // RN-NOT-05, RN-ADM-08 (DEC-055): avisa a los admins en la misma transacción, con la misma fecha del envío
+        const fechaGuardada = mocks.actualizarEmpresaEnTx.mock.calls[0][0].data.solicitudEnviadaAt;
+        expect(mocks.avisarAdmins).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+            empresaId: 19, nombreComercial: empresaFixture().nombre_comercial, reenvio: estado === "REQUIERE_CAMBIOS",
+            enviadaAt: fechaGuardada,
         });
         expectVistasPerfilActualizadas();
+    });
+
+    it("RN-NOT-05 si la empresa cambió mientras tanto, no avisa a los admins", async () => {
+        mocks.actualizarEmpresaEnTx.mockResolvedValue({ count: 0 });
+        expect(await enviarSolicitudVerificacion()).toHaveProperty("error");
+        expect(mocks.avisarAdmins).not.toHaveBeenCalled();
     });
 
     it.each<ConstanciaParaEnvio | null>([

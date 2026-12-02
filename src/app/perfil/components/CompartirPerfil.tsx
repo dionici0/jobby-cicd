@@ -19,6 +19,7 @@ import {
     Wrench,
     Languages,
     GraduationCap,
+    FileText,
 } from "lucide-react";
 import { updateOpcionesCompartir } from "@/actions/perfil";
 import { toast } from "sonner";
@@ -29,13 +30,15 @@ import {
 } from "@/components/joby";
 
 interface CompartirPerfilProps {
-    idEncriptado: string;
+    /** RN-GEN-03 (HZ-76): el id firmado; siempre el mismo para el estudiante. */
+    enlace: string;
     publicoInicial: boolean;
     compartirExperienciaInicial: boolean;
     compartirProyectosInicial: boolean;
     compartirHabilidadesInicial: boolean;
     compartirIdiomasInicial: boolean;
     compartirEducacionInicial: boolean;
+    compartirCvInicial: boolean;
 }
 
 type Campo =
@@ -43,7 +46,8 @@ type Campo =
     | "compartir_proyectos"
     | "compartir_habilidades"
     | "compartir_idiomas"
-    | "compartir_educacion";
+    | "compartir_educacion"
+    | "compartir_cv";
 
 const SECCIONES: Array<{
     campo: Campo;
@@ -81,16 +85,27 @@ const SECCIONES: Array<{
         helper: "Cursos, diplomados y constancias",
         icon: <GraduationCap className="size-3.5" />,
     },
+    {
+        // RN-GEN-03 (DEC-059): viene apagado; el CV se abre por su dirección con permiso
+        campo: "compartir_cv",
+        label: "Mi CV en PDF",
+        helper: "Quien tenga tu enlace podrá abrirlo",
+        icon: <FileText className="size-3.5" />,
+    },
 ];
 
+export const AVISO_SECCIONES_APAGADAS =
+    "Ninguna sección se muestra hasta que la actives: elige solo lo que quieras compartir.";
+
 export default function CompartirPerfil({
-    idEncriptado,
+    enlace,
     publicoInicial,
     compartirExperienciaInicial,
     compartirProyectosInicial,
     compartirHabilidadesInicial,
     compartirIdiomasInicial,
     compartirEducacionInicial,
+    compartirCvInicial,
 }: CompartirPerfilProps) {
     const [perfilPublico, setPerfilPublico] = useState(publicoInicial);
     const [experiencia, setExperiencia] = useState(compartirExperienciaInicial);
@@ -98,6 +113,7 @@ export default function CompartirPerfil({
     const [habilidades, setHabilidades] = useState(compartirHabilidadesInicial);
     const [idiomas, setIdiomas] = useState(compartirIdiomasInicial);
     const [educacion, setEducacion] = useState(compartirEducacionInicial);
+    const [cv, setCv] = useState(compartirCvInicial);
 
     const [copiado, setCopiado] = useState(false);
     const [origin, setOrigin] = useState("");
@@ -130,8 +146,11 @@ export default function CompartirPerfil({
     useEffect(() => {
         setEducacion(compartirEducacionInicial);
     }, [compartirEducacionInicial]);
+    useEffect(() => {
+        setCv(compartirCvInicial);
+    }, [compartirCvInicial]);
 
-    const urlPublica = `${origin}/p/${encodeURIComponent(idEncriptado)}`;
+    const urlPublica = `${origin}/p/${enlace}`;
     const urlApiQr = `/api/qr?data=${encodeURIComponent(urlPublica)}`;
 
     const valueMap: Record<Campo, [boolean, (v: boolean) => void]> = {
@@ -140,6 +159,7 @@ export default function CompartirPerfil({
         compartir_habilidades: [habilidades, setHabilidades],
         compartir_idiomas: [idiomas, setIdiomas],
         compartir_educacion: [educacion, setEducacion],
+        compartir_cv: [cv, setCv],
     };
 
     const handleTogglePublico = () => {
@@ -151,7 +171,7 @@ export default function CompartirPerfil({
                 if (cancelledRef.current) return;
                 toast.success(
                     nuevoEstado
-                        ? "Tu perfil ahora es público. Las empresas ya pueden verlo."
+                        ? "Tu perfil ahora es público: cualquiera con tu enlace puede verlo."
                         : "Tu perfil ahora es privado."
                 );
             } catch (error) {
@@ -255,7 +275,7 @@ export default function CompartirPerfil({
         <JobySection
             icon={<QrCode className="size-5" />}
             title="Compartir mi Perfil"
-            description="Genera un enlace o código QR para que reclutadores vean tu CV verificado sin necesidad de iniciar sesión."
+            description="Crea un enlace o código QR para compartir tu perfil con quien quieras, sin que tenga que iniciar sesión. No muestra tu matrícula ni tus datos de contacto, salvo los que vengan en tu CV si decides compartirlo."
             badge={
                 perfilPublico ? (
                     <JobyBadge tone="emerald" pulse>
@@ -299,6 +319,10 @@ export default function CompartirPerfil({
                             <Sparkles className="size-2.5" /> {SECCIONES.length} configurables
                         </JobyBadge>
                     </div>
+                    {/* RN-GEN-03 (DEC-093): todas vienen apagadas; texto provisional */}
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                        {AVISO_SECCIONES_APAGADAS}
+                    </p>
 
                     {SECCIONES.map((seccion) => {
                         const [valor] = valueMap[seccion.campo];
@@ -308,7 +332,7 @@ export default function CompartirPerfil({
                                 key={seccion.campo}
                                 className="group flex items-center justify-between gap-3 p-3 rounded-2xl bg-muted/30 hover:bg-muted/60 border border-transparent hover:border-border transition-colors"
                             >
-                                <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="flex flex-1 items-center gap-2.5 min-w-0">
                                     <div className="w-7 h-7 rounded-lg bg-background border border-border flex items-center justify-center text-muted-foreground group-hover:text-primary group-hover:border-primary/30 transition-colors shrink-0">
                                         {seccion.icon}
                                     </div>
@@ -325,6 +349,7 @@ export default function CompartirPerfil({
                                     onClick={() => handleToggleOption(seccion.campo)}
                                     disabled={cargando}
                                     aria-label={`Alternar ${seccion.label}`}
+                                    aria-pressed={valor}
                                     className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-full transition-all disabled:opacity-50 shrink-0"
                                 >
                                     {cargando ? (
@@ -338,6 +363,13 @@ export default function CompartirPerfil({
                             </div>
                         );
                     })}
+
+                    {/* RN-GEN-03: el CV que genera Joby lleva el correo (HZ-103); el estudiante decide sabiéndolo */}
+                    {cv && (
+                        <p role="note" className="text-[11px] text-muted-foreground leading-relaxed px-1">
+                            Tu CV puede incluir tu correo u otros datos de contacto: quien tenga tu enlace podrá verlos.
+                        </p>
+                    )}
                 </div>
             )}
 
@@ -354,30 +386,33 @@ export default function CompartirPerfil({
                             <div className="absolute inset-0 rounded-2xl ring-1 ring-inset ring-primary/10 pointer-events-none" />
                         </div>
                         <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mt-3">
-                            Escanea para ver tu CV
+                            Escanea para ver mi perfil
                         </span>
                         <p className="text-[10px] text-muted-foreground/70 truncate max-w-full mt-1 font-mono">
                             {urlPublica || "—"}
                         </p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <JobyButton
-                            variant="outline"
-                            onClick={handleCopiarEnlace}
-                            leftIcon={
-                                copiado ? <Check className="size-4" /> : <Copy className="size-4" />
-                            }
-                        >
-                            {copiado ? "¡Copiado!" : "Copiar enlace"}
-                        </JobyButton>
-                        <JobyButton
-                            variant="primary"
-                            onClick={handleDownloadQR}
-                            leftIcon={<Download className="size-4" />}
-                        >
-                            Descargar QR
-                        </JobyButton>
+                    {/* Por el ancho de la tarjeta (consulta de contenedor), no de la ventana: en una columna angosta van uno arriba de otro */}
+                    <div className="@container">
+                        <div className="grid grid-cols-1 @xs:grid-cols-2 gap-2.5">
+                            <JobyButton
+                                variant="outline"
+                                onClick={handleCopiarEnlace}
+                                leftIcon={
+                                    copiado ? <Check className="size-4" /> : <Copy className="size-4" />
+                                }
+                            >
+                                {copiado ? "¡Copiado!" : "Copiar enlace"}
+                            </JobyButton>
+                            <JobyButton
+                                variant="primary"
+                                onClick={handleDownloadQR}
+                                leftIcon={<Download className="size-4" />}
+                            >
+                                Descargar QR
+                            </JobyButton>
+                        </div>
                     </div>
                 </div>
             ) : (
@@ -388,7 +423,7 @@ export default function CompartirPerfil({
                     </p>
                     <p className="text-[11px] text-muted-foreground mt-1 max-w-xs mx-auto leading-relaxed">
                         Activa el interruptor de arriba para generar tu código QR
-                        y enlace compartible con empresas.
+                        y tu enlace para compartir.
                     </p>
                 </div>
             )}

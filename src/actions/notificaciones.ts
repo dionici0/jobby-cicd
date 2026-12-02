@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { revalidatePath } from "next/cache";
+import { filtroAvisosVisibles } from "@/lib/notificaciones/avisosVisibles";
 
 export async function obtenerNotificacionesUsuarioAction() {
     try {
@@ -10,7 +11,7 @@ export async function obtenerNotificacionesUsuarioAction() {
         if (!usuario) return { ok: false, notificaciones: [], noLeidas: 0 };
 
         const notificaciones = await prisma.notificacion.findMany({
-            where: { usuarioId: usuario.id },
+            where: { usuarioId: usuario.id, ...filtroAvisosVisibles() },
             orderBy: { createdAt: "desc" },
             take: 30,
         });
@@ -57,6 +58,8 @@ export async function marcarTodasNotificacionesLeidasAction() {
             where: {
                 usuarioId: usuario.id,
                 leidaAt: null,
+                // Los avisos ocultos de la comunidad apagada vuelven como estaban al encenderla
+                ...filtroAvisosVisibles(),
             },
             data: { leidaAt: new Date() }
         });

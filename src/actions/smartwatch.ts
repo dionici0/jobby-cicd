@@ -2,8 +2,11 @@
 
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
 
 export async function vincularRelojAction(codigo: string) {
+  if (!estaEncendido("reloj")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
+
   try {
     const session = await getSession();
     if (!session || !session.userId) {
@@ -55,6 +58,8 @@ export async function vincularRelojAction(codigo: string) {
 }
 
 export async function desvincularRelojAction() {
+    if (!estaEncendido("reloj")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
+
     try {
         const session = await getSession();
         if (!session || !session.userId) {

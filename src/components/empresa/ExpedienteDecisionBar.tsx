@@ -6,6 +6,7 @@ import ModalCambiarEstatusCandidato from "./ModalCambiarEstatusCandidato";
 import { ModalInvitarConversar } from "@/components/chat/ModalInvitarConversar";
 import { useRouter } from "next/navigation";
 import { EstatusPostulacion } from "@prisma/client";
+import { ETIQUETA_ESTATUS_POSTULACION } from "@/lib/vacanteEstatus";
 import { cn } from "@/lib/utils";
 import { marcarPostulacionVistaAction } from "@/actions/postulaciones";
 
@@ -16,6 +17,10 @@ interface ExpedienteDecisionBarProps {
     versionActual: number;
     registrarPrimeraVista?: boolean;
     puedeDecidir?: boolean;
+    /** RN-POS-06: sin él, el modal no ofrece «Seleccionar» (empresa en correcciones). */
+    puedeSeleccionar?: boolean;
+    /** El chat sigue como estaba (solo empresa aprobada) hasta P-GEN-05. */
+    puedeInvitarAConversar?: boolean;
 }
 
 export default function ExpedienteDecisionBar({
@@ -25,6 +30,8 @@ export default function ExpedienteDecisionBar({
     versionActual,
     registrarPrimeraVista = false,
     puedeDecidir = true,
+    puedeSeleccionar = true,
+    puedeInvitarAConversar = false,
 }: ExpedienteDecisionBarProps) {
     const router = useRouter();
     const [showModal, setShowModal] = useState<string | null>(null);
@@ -99,7 +106,7 @@ export default function ExpedienteDecisionBar({
                             estatusActivo === EstatusPostulacion.ACEPTADA && "bg-emerald-50 text-emerald-700 border-emerald-200",
                             estatusActivo === EstatusPostulacion.RECHAZADA && "bg-slate-100 text-slate-500 border-slate-200"
                         )}>
-                            {estatusActivo === EstatusPostulacion.ACEPTADA ? "SELECCIONADO" : estatusActivo}
+                            {ETIQUETA_ESTATUS_POSTULACION[estatusActivo]}
                         </span>
                         {esFinal && (
                             <span className="text-xs text-slate-400 font-semibold">(Resolución final)</span>
@@ -126,7 +133,7 @@ export default function ExpedienteDecisionBar({
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full sm:w-auto">
-                    <button
+                    {puedeInvitarAConversar && <button
                         type="button"
                         disabled={!aperturaConfirmada}
                         onClick={() => setShowModalChat(claveVista)}
@@ -134,7 +141,7 @@ export default function ExpedienteDecisionBar({
                     >
                         <MessageSquare className="w-4 h-4 text-violet-600" />
                         <span>Invitar a Conversar</span>
-                    </button>
+                    </button>}
 
                     {puedeDecidir && !esFinal && (
                         <button
@@ -156,6 +163,7 @@ export default function ExpedienteDecisionBar({
                     nombreCandidato={nombreCandidato}
                     estatusActual={estatusActivo}
                     versionActual={versionActiva}
+                    puedeSeleccionar={puedeSeleccionar}
                     onClose={() => setShowModal(null)}
                     onSuccess={() => router.refresh()}
                 />
@@ -163,7 +171,7 @@ export default function ExpedienteDecisionBar({
 
             <ModalInvitarConversar
                 key={claveVista}
-                isOpen={showModalChat === claveVista && aperturaConfirmada}
+                isOpen={puedeInvitarAConversar && showModalChat === claveVista && aperturaConfirmada}
                 onClose={() => setShowModalChat(null)}
                 candidatoNombre={nombreCandidato}
                 postulacionId={postulacionId}

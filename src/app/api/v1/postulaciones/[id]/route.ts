@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 import { cancelarPostulacionAction } from "@/actions/postulaciones";
+import { SELECT_EMPRESA_HISTORIAL, empresaEnHistorialParaApp } from "@/lib/cuentas/empresaEnHistorial";
+import { avisoEmpresaDePostulacion } from "@/lib/postulaciones/misPostulaciones";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +13,8 @@ function parseId(id: string) {
 }
 
 /**
- * GET /api/v1/postulaciones/[id] — Detalle de una postulación propia (móvil).
+ * GET /api/v1/postulaciones/[id] — Detalle de una postulación propia (móvil). `avisoEmpresa` es el aviso neutro de
+ * RN-EMP-17 cuando la empresa está en correcciones, en revisión o suspendida; si no, null.
  */
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
     try {
@@ -30,13 +33,12 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
             where: { id: session.userId },
             select: {
                 rol: true,
-                activo: true,
-                deletedAt: true,
+                estadoCuenta: true,
                 estudiante: { select: { id: true } },
             },
         });
 
-        if (!usuario || !usuario.activo || usuario.deletedAt || usuario.rol !== "ESTUDIANTE" || !usuario.estudiante) {
+        if (!usuario || usuario.estadoCuenta !== "ACTIVA" || usuario.rol !== "ESTUDIANTE" || !usuario.estudiante) {
             return NextResponse.json({ error: "No autorizado" }, { status: 403 });
         }
 
@@ -57,9 +59,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
                         horario: true,
                         fecha_limite: true,
                         estatus: true,
-                        empresa: {
-                            select: { id: true, nombre_comercial: true, logo_url: true },
-                        },
+                        empresa: { select: SELECT_EMPRESA_HISTORIAL },
                     },
                 },
             },
@@ -78,7 +78,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
                 canceladaAt: postulacion.canceladaAt?.toISOString() ?? null,
                 resueltaAt: postulacion.resueltaAt?.toISOString() ?? null,
                 createdAt: postulacion.createdAt.toISOString(),
-                vacante: postulacion.vacante,
+                // RN-EMP-17 (DEC-064): el mismo aviso neutro que en la web y en la lista, o null
+                avisoEmpresa: avisoEmpresaDePostulacion(postulacion.estatus, postulacion.vacante.empresa),
+                vacante: { ...postulacion.vacante, empresa: empresaEnHistorialParaApp(postulacion.vacante.empresa) },
             },
         });
     } catch (error) {

@@ -10,24 +10,28 @@ import { useRouter } from "next/navigation";
 import { guardarPaso2 } from "@/actions/perfil"; 
 import { cn } from "@/lib/utils";
 
-// 1. Importaciones de catálogos
-import { habilidades as sugerenciasHabilidades } from "@/lib/data/habilidades"; // Usamos alias para evitar conflictos
+// 1. Catálogos y normalización de habilidades (DEC-089)
 import catalogos from "@/lib/data/idiomas.json";
+import { LARGO_MAXIMO_HABILIDAD, MAX_HABILIDADES, claveComparacion, normalizarHabilidad, sugerirHabilidades } from "@/lib/habilidades";
+import TextoResaltado from "@/components/TextoResaltado";
 
 // 2. ESQUEMA ZOD ACTUALIZADO
 const paso2Schema = z.object({
-    habilidades: z.array(z.string()).min(1, "Ingresa al menos una habilidad"),
+    habilidades: z.array(z.string()).min(1, "Ingresa al menos una habilidad")
+        .max(MAX_HABILIDADES, `Puedes tener hasta ${MAX_HABILIDADES} habilidades: quita las que sobran.`),
     idiomas: z.array(z.string()).optional(),
 });
 
 type FormValues = z.infer<typeof paso2Schema>;
 
-export default function FormPaso2({ valoresIniciales }: { valoresIniciales: { habilidades: string, idiomas: string } }) {
+/** `opciones`: las sugerencias (el catálogo y las habilidades que ya usan otros perfiles y vacantes, DEC-089). */
+export default function FormPaso2({ valoresIniciales, opciones }: {
+    valoresIniciales: { habilidades: string[], idiomas: string[] };
+    opciones: readonly string[];
+}) {
     const router = useRouter();
-
-    // Convertimos los strings separados por comas que envía la BD a arreglos reales
-    const habilidadesIniciales = valoresIniciales.habilidades ? valoresIniciales.habilidades.split(", ").filter(Boolean) : [];
-    const idiomasIniciales = valoresIniciales.idiomas ? valoresIniciales.idiomas.split(", ").filter(Boolean) : [];
+    const habilidadesIniciales = valoresIniciales.habilidades;
+    const idiomasIniciales = valoresIniciales.idiomas;
 
     const { handleSubmit, setValue, watch, formState: { errors, isSubmitting } } = useForm<FormValues>({
         resolver: zodResolver(paso2Schema),
@@ -46,35 +50,26 @@ export default function FormPaso2({ valoresIniciales }: { valoresIniciales: { ha
     const [nivelTemp, setNivelTemp] = React.useState("");
 
     // --- LÓGICA DE AUTOCOMPLETADO (DROPDOWN) ---
-    const sugerenciasFiltradas = inputHabilidad.trim() === "" 
-        ? [] 
-        : sugerenciasHabilidades
-            .filter(sug => 
-                sug.toLowerCase().includes(inputHabilidad.toLowerCase()) && 
-                !habilidades.some(h => h.toLowerCase() === sug.toLowerCase())
-            )
-            .slice(0, 5); // Máximo 5 sugerencias
+    // Hasta 5 sugerencias; se encuentran sin importar mayúsculas, acentos, signos ni variantes («nodejs» → «Node.js»)
+    const sugerenciasFiltradas = sugerirHabilidades(inputHabilidad, opciones, habilidades);
 
-    const agregarDesdeSugerencia = (habilidad: string) => {
-        const capitalizada = habilidad.charAt(0).toUpperCase() + habilidad.slice(1).toLowerCase();
-        setValue("habilidades", [...habilidades, capitalizada], { shouldValidate: true });
+    // Se guarda con la forma del catálogo si corresponde; si no, como se escribió (DEC-089)
+    const agregar = (texto: string) => {
+        const habilidad = normalizarHabilidad(texto);
+        if (!habilidad) return;
+        if (habilidades.some(h => claveComparacion(h) === claveComparacion(habilidad))) return toast.error("Ya agregaste esta habilidad.");
+        if (habilidades.length >= MAX_HABILIDADES) return toast.error(`Máximo ${MAX_HABILIDADES} habilidades.`);
+        setValue("habilidades", [...habilidades, habilidad], { shouldValidate: true });
         setInputHabilidad("");
     };
+
+    const agregarDesdeSugerencia = (habilidad: string) => agregar(habilidad);
 
     // --- LÓGICA DE HABILIDADES (TEXTO LIBRE ENTER) ---
     const agregarHabilidad = (e?: React.KeyboardEvent) => {
         if (e && e.key !== 'Enter' && e.key !== ',') return;
         if (e) e.preventDefault();
-
-        const limpia = inputHabilidad.trim();
-        if (!limpia) return;
-        
-        if (habilidades.some(h => h.toLowerCase() === limpia.toLowerCase())) return toast.error("Ya agregaste esta habilidad.");
-
-        // Sanitización visual
-        const capitalizada = limpia.charAt(0).toUpperCase() + limpia.slice(1).toLowerCase();
-        setValue("habilidades", [...habilidades, capitalizada], { shouldValidate: true });
-        setInputHabilidad("");
+        agregar(inputHabilidad);
     };
 
     const quitarHabilidad = (index: number) => {
@@ -132,34 +127,27 @@ export default function FormPaso2({ valoresIniciales }: { valoresIniciales: { ha
                         className={cn("w-full rounded-xl border border-gray-300 p-3 pr-24 text-sm focus:ring-2 focus:ring-teal-500 outline-none", errors.habilidades && "border-red-500")}
                         placeholder="Escribe para buscar o añadir..."
                         autoComplete="off"
+                        maxLength={LARGO_MAXIMO_HABILIDAD}
                     />
                     
                     {/* DROPDOWN AUTOFILTRADO */}
                     {sugerenciasFiltradas.length > 0 && (
                         <ul className="absolute z-50 w-full bg-white border border-gray-200 shadow-xl rounded-xl mt-1 overflow-hidden animate-in fade-in slide-in-from-top-2">
-                            {sugerenciasFiltradas.map((sug, idx) => {
-                                // Encontramos dónde empieza la palabra que el usuario escribió para ponerla en negritas
-                                const matchIndex = sug.toLowerCase().indexOf(inputHabilidad.toLowerCase());
-                                const prefijo = sug.substring(0, matchIndex);
-                                const matchStr = sug.substring(matchIndex, matchIndex + inputHabilidad.length);
-                                const sufijo = sug.substring(matchIndex + inputHabilidad.length);
-
-                                return (
-                                    <li 
-                                        key={idx} 
-                                        onMouseDown={(e) => { e.preventDefault(); agregarDesdeSugerencia(sug); }}
-                                        className="px-4 py-2.5 text-sm text-gray-700 hover:bg-teal-50 hover:text-teal-700 cursor-pointer border-b border-gray-50 last:border-0 transition-colors"
-                                    >
-                                        {prefijo}<span className="font-bold text-teal-700">{matchStr}</span>{sufijo}
-                                    </li>
-                                );
-                            })}
+                            {sugerenciasFiltradas.map((sug) => (
+                                <li
+                                    key={sug}
+                                    onMouseDown={(e) => { e.preventDefault(); agregarDesdeSugerencia(sug); }}
+                                    className="px-4 py-2.5 text-sm text-gray-700 hover:bg-teal-50 hover:text-teal-700 cursor-pointer border-b border-gray-50 last:border-0 transition-colors"
+                                >
+                                    <TextoResaltado texto={sug} buscado={inputHabilidad} className="font-bold text-teal-700" />
+                                </li>
+                            ))}
                         </ul>
                     )}
 
                     {/* Contador de Habilidades */}
                     <div className="absolute right-2 top-2 text-xs font-medium text-gray-400 bg-gray-100 px-2 py-1 rounded-md">
-                        {habilidades.length} agregadas
+                        {habilidades.length}/{MAX_HABILIDADES}
                     </div>
                 </div>
                 {errors.habilidades && <p className="text-xs text-red-500">{errors.habilidades.message}</p>}

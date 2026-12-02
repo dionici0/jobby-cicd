@@ -1,39 +1,53 @@
-/** Fecha local YYYY-MM-DD del día siguiente a hoy (mínimo para cierre de vacante). */
-export function getMinimaFechaCierreVacanteString(): string {
-    const t = new Date()
-    t.setHours(0, 0, 0, 0)
-    t.setDate(t.getDate() + 1)
-    const y = t.getFullYear()
-    const m = String(t.getMonth() + 1).padStart(2, "0")
-    const d = String(t.getDate()).padStart(2, "0")
-    return `${y}-${m}-${d}`
+import {
+    compararFechas, esFechaCalendario, formatearFechaCalendario, hoyEnChetumal, instanteDeFechaGuardada,
+    mananaEnChetumal, sumarDias, type FechaCalendario,
+} from "@/lib/fechasChetumal"
+
+/** RN-VAC-11 (DEC-032): la fecha límite va como máximo a 90 días del día en que se elige. */
+export const DIAS_MAXIMOS_FECHA_LIMITE = 90
+
+/** Texto provisional (KAN-40): lo usan el formulario, «Extender convocatoria» y el servidor. */
+export const MENSAJE_FECHA_CIERRE_FUERA_DE_RANGO = "La fecha de cierre debe estar entre mañana y 90 días"
+
+/** Fecha mínima de cierre de una vacante: mañana en Chetumal, "AAAA-MM-DD" (DEC-061). */
+export function getMinimaFechaCierreVacanteString(ahora: Date = new Date()): FechaCalendario {
+    return mananaEnChetumal(ahora)
 }
 
-export function parseFechaLimiteVacanteToLocalDate(isoDate: string): Date {
-    const [y, m, d] = isoDate.split("-").map(Number)
-    return new Date(y, m - 1, d)
+/** Fecha máxima de cierre de una vacante: hoy más 90 días en Chetumal (RN-VAC-11). */
+export function getMaximaFechaCierreVacanteString(ahora: Date = new Date()): FechaCalendario {
+    return sumarDias(hoyEnChetumal(ahora), DIAS_MAXIMOS_FECHA_LIMITE)
 }
 
-/** Comprueba que YYYY-MM-DD sea una fecha de calendario real (sin rodamiento). */
-export function esFechaCalendarioReal(isoDate: string): boolean {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return false
-    const [y, m, d] = isoDate.split("-").map(Number)
-    if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false
-    const reconstruida = new Date(y, m - 1, d)
-    return (
-        reconstruida.getFullYear() === y &&
-        reconstruida.getMonth() === m - 1 &&
-        reconstruida.getDate() === d
-    )
+/**
+ * RN-VAC-11: la fecha elegida debe ser real y estar entre mañana y hoy más 90 días, en Chetumal. Vale igual al
+ * crear, al editar (también para acortarla, PM 2026-11-09) y al extender.
+ */
+export function esFechaCierreVacanteValida(fecha: string, ahora: Date = new Date()): boolean {
+    if (!fecha || !esFechaCalendario(fecha)) return false
+    return compararFechas(fecha, getMinimaFechaCierreVacanteString(ahora)) >= 0 &&
+        compararFechas(fecha, getMaximaFechaCierreVacanteString(ahora)) <= 0
 }
 
-/** La fecha elegida debe ser real y como mínimo mañana (hoy y antes no válidos). */
-export function esFechaCierreVacanteValida(isoDate: string): boolean {
-    if (!isoDate || !esFechaCalendarioReal(isoDate)) return false
-    const picked = parseFechaLimiteVacanteToLocalDate(isoDate)
-    picked.setHours(0, 0, 0, 0)
-    const tomorrow = new Date()
-    tomorrow.setHours(0, 0, 0, 0)
-    tomorrow.setDate(tomorrow.getDate() + 1)
-    return picked.getTime() >= tomorrow.getTime()
+/** Ayuda junto al calendario (texto provisional, KAN-40): «De mañana a 90 días (hasta el 7 de febrero).» */
+export function textoRangoFechaCierre(ahora: Date = new Date()): string {
+    const maxima = formatearFechaCalendario(getMaximaFechaCierreVacanteString(ahora), "diaMesLargo")
+    return `De mañana a ${DIAS_MAXIMOS_FECHA_LIMITE} días (hasta el ${maxima}).`
 }
+
+/** Cómo se guarda la fecha límite: las 00:00:00.000Z de la fecha elegida (se lee en UTC). */
+export function fechaLimiteParaGuardar(fecha: FechaCalendario): Date {
+    return instanteDeFechaGuardada(fecha)
+}
+
+/**
+ * Aviso de la hora oficial junto a la fecha límite (RN-VAC-04, precisión de 2026-11-03):
+ * "Recibe postulaciones hasta el 10 de noviembre, 23:59 (hora de Chetumal)".
+ */
+export function textoCierrePostulaciones(fecha: FechaCalendario): string {
+    return `Recibe postulaciones hasta el ${formatearFechaCalendario(fecha, "diaMesLargo")}, 23:59 (hora de Chetumal)`
+}
+
+/** Para cuando aún no hay una fecha válida elegida en el formulario. */
+export const TEXTO_CIERRE_POSTULACIONES_SIN_FECHA =
+    "Recibe postulaciones hasta las 23:59 de esa fecha (hora de Chetumal)"

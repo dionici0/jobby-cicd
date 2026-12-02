@@ -16,6 +16,7 @@ import {
 import { resolverReporteAction } from "@/actions/comunidad/moderacion";
 import { toast } from "sonner";
 import { AccionModeracion, EstatusReporte } from "@prisma/client";
+import { formatearInstante } from "@/lib/fechasChetumal";
 
 interface ReporteItem {
     id: number;
@@ -172,7 +173,7 @@ export default function ModeracionCasosClient({ reportesIniciales }: ModeracionC
                                     <div className="flex items-center gap-2 mt-2 text-[10px] text-stone-400">
                                         <span>Destino: {rep.tipoDestino}</span>
                                         <span>•</span>
-                                        <span>{new Date(rep.createdAt).toLocaleDateString("es-MX")}</span>
+                                        <span>{formatearInstante(rep.createdAt, "numerica")}</span>
                                     </div>
                                 </button>
                             );
@@ -211,7 +212,7 @@ export default function ModeracionCasosClient({ reportesIniciales }: ModeracionC
                                         {reporteSeleccionado.evidencia.contenidoTexto}
                                     </div>
                                     <p className="text-[11px] text-stone-400">
-                                        Capturado: {new Date(reporteSeleccionado.evidencia.capturadoEnServidorAt).toLocaleString("es-MX")}
+                                        Capturado: {formatearInstante(reporteSeleccionado.evidencia.capturadoEnServidorAt, "fechaHora")}
                                     </p>
                                 </div>
                             ) : (
@@ -297,7 +298,7 @@ export default function ModeracionCasosClient({ reportesIniciales }: ModeracionC
                                                     Acción: {ev.accion}
                                                 </span>
                                                 <span className="text-[10px] text-stone-400">
-                                                    {new Date(ev.createdAt).toLocaleString("es-MX")}
+                                                    {formatearInstante(ev.createdAt, "fechaHora")}
                                                 </span>
                                             </div>
                                             <p className="text-stone-600 dark:text-stone-400">

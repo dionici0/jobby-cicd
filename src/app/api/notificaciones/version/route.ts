@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
+import { filtroAvisosVisibles } from "@/lib/notificaciones/avisosVisibles";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export async function GET() {
 
         // Validar que el usuario exista y siga activo en BD
         const usuario = await prisma.user.findUnique({
-            where: { id: session.userId, activo: true },
+            where: { id: session.userId, estadoCuenta: "ACTIVA" },
             select: { id: true }
         });
 
@@ -47,7 +48,8 @@ export async function GET() {
         const noLeidas = await prisma.notificacion.count({
             where: {
                 usuarioId: usuario.id,
-                leidaAt: null
+                leidaAt: null,
+                ...filtroAvisosVisibles(),
             }
         });
 

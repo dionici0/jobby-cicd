@@ -62,8 +62,9 @@ src/actions/
 
 1. Crear la ruta en `src/app/(mobile)/<feature>/page.tsx`.
 2. Si necesita UI nueva, crear `src/components/mobile/<Feature>.tsx`.
-3. Estilar con prefijo `m-*` dentro de `@layer mobile` en `globals.css`
-   (no usar clases globales que pisen la web).
+3. Estilar con prefijo `m-*` dentro del bloque `@layer components` de la app
+   en `globals.css` (no usar clases globales que pisen la web; las utilidades
+   de Tailwind de cada página pueden ajustarlas).
 4. Si necesita action nueva, en `src/actions/<feature>.ts` — **nunca**
    dentro de `(mobile)/`. Las server actions viven en `src/actions/*`.
 5. Si necesita endpoint API, en `src/app/api/v1/<feature>/route.ts`
@@ -78,8 +79,9 @@ src/actions/
 
 ### Naming
 - **Componentes:** PascalCase, en `src/components/mobile/`.
-- **CSS:** prefijo `m-` siempre (`m-shell`, `m-card`, etc.) y dentro del
-  bloque `@layer mobile` de `globals.css`.
+- **CSS:** prefijo `m-` siempre (`m-shell`, `m-page`, `m-bottom-nav`,
+  `m-barra-accion`, etc.) y dentro del bloque `@layer components` de la app
+  en `globals.css` (HZ-135).
 - **Strings:** centralizadas en `src/components/mobile/strings.ts`.
   No hardcodear texto en JSX.
 
@@ -87,7 +89,7 @@ src/actions/
 Desde `(mobile)/**` y `components/mobile/**` **NO** se puede importar:
 
 - `@/components/{vacantes,empresa,admin,perfil}/*`
-- `@/actions/{vacantes,postulaciones,perfil/editar,registro*,registroEmpresa*,intentPostulacion,smartwatch*}`
+- `@/actions/{vacantes,perfil/editar,registro*,registroEmpresa*,intentPostulacion,smartwatch*}`
 - `@/app/(dashboard)/{vacantes,mis-postulaciones,reloj,perfil/editar,inicio,configuracion,notificaciones}*`
 - `@/app/admin/**`, `@/app/empresa/**`, `@/app/page-components/*`
 
@@ -95,6 +97,8 @@ Sí está permitido:
 
 - `@/components/{chat,comunidad,ui,mobile}/*`
 - `@/actions/{auth,chat/*,comunidad/*,dispositivos}`
+- `@/actions/postulaciones` y `@/components/ModalPostulacion` (DEC-095: la app
+  postula, cancela y reactiva con las mismas acciones y el mismo modal que la web)
 - `@/lib/*`
 - `@/app/(mobile)/**` (rutas hermanas)
 
@@ -204,8 +208,15 @@ npx cap open ios   # abre Xcode
 
 1. **Mensajes NO cifrados.** El admin puede leerlos. Esto está documentado
    en `terminos-y-condiciones` y se muestra banner en cada chat.
-2. **El estudiante no puede postular a vacantes desde la app.** Eso queda
-   en la web. El server rechaza aunque alguien descubra la URL.
+2. **El estudiante ve vacantes y se postula desde la app (DEC-095).** La app
+   abre en `/m/vacantes`. El catálogo usa la misma visibilidad y los mismos
+   filtros que `/vacantes` (`src/lib/vacantes/catalogo.ts`). Postular usa el
+   mismo modal y la misma acción que la web (`ModalPostulacion`,
+   `postularVacanteAction`): requisitos del perfil (RN-POS-02), la casilla de
+   estadía (RN-POS-16) y el tope de 4 MB. `/m/postulaciones` parte de
+   `aTarjetaPostulacion`, y su detalle (`/m/postulaciones/[id]`) muestra la
+   gracia de 5 minutos para cancelar o reactivar (RN-POS-04). No se escriben
+   reglas propias para la app.
 3. **El estudiante no puede registrarse desde la app.** El login muestra
    link a `https://<deploy>/registro`.
 4. **Solo el rol `ESTUDIANTE` puede usar la app.** Empresas y admin usan

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { encodeId } from "@/lib/hash";
 import { urlCortaVacante } from "@/lib/vacanteUrls";
 import { MapPin, DollarSign, Briefcase, Building2, Clock } from "lucide-react";
+import { etiquetaContrato, etiquetaModalidad } from "@/lib/etiquetasVacante";
 
 interface VacanteSlideQRProps {
     vacante: {
@@ -72,11 +73,6 @@ export default function VacanteSlideQR({ vacante }: VacanteSlideQRProps) {
             return `$${vacante.sueldo_min.toLocaleString()} - $${vacante.sueldo_max.toLocaleString()} MXN`;
         }
         return `$${(vacante.sueldo_min || vacante.sueldo_max)?.toLocaleString()} MXN`;
-    };
-
-    const formatContrato = (tipo: string | null | undefined) => {
-        if (!tipo) return "No especificado";
-        return tipo.replace("_", " ").toUpperCase();
     };
 
     return (
@@ -154,7 +150,7 @@ export default function VacanteSlideQR({ vacante }: VacanteSlideQRProps) {
                                 Modalidad
                             </span>
                             <span className="text-xs md:text-sm lg:text-base font-black text-slate-800 uppercase mt-1 truncate">
-                                {vacante.modalidad || "Presencial"}
+                                {etiquetaModalidad(vacante.modalidad) || "Presencial"}
                             </span>
                         </div>
 
@@ -164,7 +160,7 @@ export default function VacanteSlideQR({ vacante }: VacanteSlideQRProps) {
                                 Contrato
                             </span>
                             <span className="text-xs md:text-sm lg:text-base font-black text-slate-800 uppercase mt-1.5 truncate">
-                                {formatContrato(vacante.tipo_contrato)}
+                                {etiquetaContrato(vacante.tipo_contrato) || "No especificado"}
                             </span>
                         </div>
 

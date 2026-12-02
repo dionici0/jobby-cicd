@@ -2,12 +2,13 @@ import { cache } from "react";
 import { getSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import type { Prisma, RolUsuario } from "@prisma/client";
+import { cuentaUtilizable } from "@/lib/auth/estadoCuenta";
 
 const seleccionBasica = {
     id: true,
     correo: true,
     rol: true,
-    activo: true,
+    estadoCuenta: true,
     verifiedAt: true,
     deletedAt: true,
     estudiante: true,
@@ -68,14 +69,9 @@ async function obtenerUsuarioAutenticado(
 
     if (!usuario) return null;
 
-    // Regla H08: Comprobar activo y no eliminado
-    if (!usuario.activo || usuario.deletedAt !== null) {
-        return null;
-    }
-
-    // Comprobar verificación de email si se exige (default true)
-    const exigirVerificado = opciones?.exigirVerificado ?? true;
-    if (exigirVerificado && !usuario.verifiedAt) {
+    // DEC-014: activa, o pendiente si la pantalla no exige el correo verificado (por defecto sí). Una cuenta
+    // desactivada o con la baja solicitada no pasa (RN-CTA-10, RN-CTA-19).
+    if (!cuentaUtilizable(usuario.estadoCuenta, opciones?.exigirVerificado ?? true)) {
         return null;
     }
 

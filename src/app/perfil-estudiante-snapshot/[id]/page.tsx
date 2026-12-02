@@ -1,6 +1,6 @@
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { prisma } from "@/lib/prisma";
-import { EstatusEmpresa, EstatusPostulacion, RolUsuario } from "@prisma/client";
+import { RolUsuario } from "@prisma/client";
 import { leerSnapshotPerfil, leerSnapshotVacante } from "@/lib/postulaciones/snapshot";
 import { notFound, redirect } from "next/navigation";
 import { 
@@ -17,12 +17,28 @@ import {
     UserCircle,
     MapPin,
     GraduationCap,
-    ExternalLink
+    ExternalLink,
+    UserX,
+    Phone
 } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { encodeId, decodeId } from "@/lib/utils/hash";
 import ExpedienteDecisionBar from "@/components/empresa/ExpedienteDecisionBar";
+import { formatearFechaGuardada, formatearInstante } from "@/lib/fechasChetumal";
+import { urlCVPostulacion } from "@/lib/cv/archivoCV";
+import {
+    estudianteOcultoAlLector, filtroLectorPostulacion, lectorDePostulacion, lectorPuedeVer,
+} from "@/lib/postulaciones/accesoPostulacion";
+import { puedeVerContacto, SIN_TELEFONO } from "@/lib/postulaciones/contactoSeleccionado";
+import { motivoSinPermiso, permisosEmpresa } from "@/lib/empresas/permisosEmpresa";
+import { ETIQUETA_ESTATUS_POSTULACION } from "@/lib/vacanteEstatus";
+import { estaEncendido } from "@/lib/interruptores";
+import {
+    AVISO_CUENTA_NO_DISPONIBLE, ESTUDIANTE_DADO_DE_BAJA, SELECT_VISIBILIDAD_EMPRESA, SELECT_VISIBILIDAD_ESTUDIANTE, USUARIO_NO_DISPONIBLE,
+    empresaVisible,
+} from "@/lib/cuentas/visibilidad";
+import { etiquetaContrato } from "@/lib/etiquetasVacante";
 
 export default async function PerfilSnapshotPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
@@ -36,51 +52,53 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
     });
     if (!usuarioInfo) redirect("/login");
 
-    if ((usuarioInfo.rol === RolUsuario.EMPRESA || usuarioInfo.rol === RolUsuario.ESTUDIANTE) && !usuarioInfo.verifiedAt) {
-        redirect(`/verificar-correo?email=${encodeURIComponent(usuarioInfo.correo)}`);
+    if ((usuarioInfo.rol === RolUsuario.EMPRESA || usuarioInfo.rol === RolUsuario.ESTUDIANTE) && usuarioInfo.estadoCuenta === "PENDIENTE") {
+        redirect("/verificar-correo");
     }
 
-    const isAdmin = usuarioInfo.rol === RolUsuario.ADMIN && usuarioInfo.admin?.usuarioId === usuarioInfo.id;
-    const empresa = usuarioInfo.rol === RolUsuario.EMPRESA ? usuarioInfo.empresa : null;
-    const estudiante = usuarioInfo.rol === RolUsuario.ESTUDIANTE ? usuarioInfo.estudiante : null;
-
-    if (!isAdmin && !(empresa?.usuarioId === usuarioInfo.id) && !(estudiante?.usuarioId === usuarioInfo.id)) {
-        notFound();
-    }
+    // RN-POS-05: la misma regla que la dirección del CV (`accesoPostulacion`)
+    const lector = lectorDePostulacion(usuarioInfo);
+    if (!lector) notFound();
+    const empresa = lector.rol === "EMPRESA" ? usuarioInfo.empresa : null;
+    const estudiante = lector.rol === "ESTUDIANTE" ? usuarioInfo.estudiante : null;
 
     // La consulta filtra propiedad y gracia antes de leer los snapshots sensibles.
-    const postulacion = await prisma.postulacion.findUnique({
-        where: {
-            id: postulacionId,
-            ...(empresa ? {
-                vacante: { empresaId: empresa.id },
-                editableHasta: { lte: new Date() },
-                estatus: { not: EstatusPostulacion.CANCELADA },
-            } : {}),
-            ...(estudiante ? { estudianteId: estudiante.id } : {}),
-        },
+    const ahora = new Date();
+    const postulacion = await prisma.postulacion.findFirst({
+        where: { id: postulacionId, ...filtroLectorPostulacion(lector, ahora) },
         select: {
             id: true,
             vacanteId: true,
+            estudianteId: true,
             estatus: true,
             version: true,
             createdAt: true,
             perfil_snapshot: true,
             vacante_snapshot: true,
-            cv_url_snapshot: true,
-            vacante: { select: { procesoConcluidoAt: true } },
+            cvArchivoId: true,
+            editableHasta: true,
+            canceladaAt: true,
+            motivoResolucion: true,
+            // RN-GEN-05: solo el estado de las cuentas, para saber si se muestran; nunca el perfil vivo.
+            estudiante: { select: SELECT_VISIBILIDAD_ESTUDIANTE },
+            vacante: { select: { procesoConcluidoAt: true, empresa: { select: SELECT_VISIBILIDAD_EMPRESA } } },
         },
     });
 
     if (!postulacion) notFound();
+    // La empresa ve lo mismo que en "Candidatos": sin canceladas, salvo las que se cancelaron por la baja
+    // del estudiante después de que la empresa ya las tenía (RN-CTA-12)
+    if (!lectorPuedeVer(lector, postulacion, ahora)) notFound();
 
-    const backUrl = isAdmin 
-        ? "/admin/vacantes" 
-        : empresa
-            ? `/empresa/candidatos/${encodeId(postulacion.vacanteId)}` 
-            : "/mis-postulaciones";
+    const backUrl = empresa
+        ? `/empresa/candidatos/${encodeId(postulacion.vacanteId)}`
+        : "/mis-postulaciones";
 
-    const snap = leerSnapshotPerfil(postulacion.perfil_snapshot);
+    // RN-GEN-05: la empresa no ve el expediente de un estudiante que ya no se muestra (queda la postulación
+    // con su estatus) y el estudiante no ve el nombre de una empresa que ya no se muestra.
+    const estudianteOculto = estudianteOcultoAlLector(lector, postulacion.estudiante);
+    const empresaOculta = estudiante !== null && !empresaVisible(postulacion.vacante.empresa);
+    const snap = leerSnapshotPerfil(estudianteOculto ? null : postulacion.perfil_snapshot);
     const snapV2 = snap && "version" in snap ? snap : null;
     const esV2 = snapV2 !== null;
     const identidad = snapV2?.identidad;
@@ -91,6 +109,25 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
     const experienciasAMostrar = snapV2?.experiencias ?? [];
     const proyectosAMostrar = snapV2?.proyectos ?? [];
     const educacionAMostrar = snapV2?.educacion_extra ?? [];
+
+    // RN-POS-15 (DEC-037): del seleccionado, la empresa ve el correo de la cuenta y el teléfono, leídos de la cuenta
+    // viva (no van en la copia). Antes de seleccionar, o con la cuenta dada de baja o desactivada, no.
+    // RN-EMP-07 (KAN-37): `lectorDePostulacion` ya dejó fuera a la empresa que no ve a sus candidatos
+    const permisos = empresa ? permisosEmpresa(empresa) : null;
+    const contacto = postulacion.estudianteId !== null && puedeVerContacto({
+        esEmpresaDuena: empresa !== null,
+        empresaVeCandidatos: permisos?.verCandidatos === true,
+        estatus: postulacion.estatus,
+        estadoCuenta: postulacion.estudiante?.usuario?.estadoCuenta,
+    })
+        ? await prisma.estudiante.findUnique({
+            where: { id: postulacion.estudianteId },
+            select: { telefono: true, usuario: { select: { correo: true } } },
+        })
+        : null;
+
+    // RN-POS-05 (DEC-042): el PDF se abre por su dirección, que revisa los mismos permisos; no va en la página
+    const urlCV = postulacion.cvArchivoId ? urlCVPostulacion(postulacion.id) : null;
 
     const showExperiencias = experienciasAMostrar && experienciasAMostrar.length > 0;
     const showProyectos = proyectosAMostrar && proyectosAMostrar.length > 0;
@@ -127,18 +164,40 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
             </header>
 
             <main className="max-w-4xl mx-auto px-4 md:px-6 pt-8 w-full space-y-6">
-                {empresa?.estatus_verificacion === EstatusEmpresa.APROBADA && (
+                {/* RN-POS-06 (PM, 2026-11-19): la aprobada y la que está en correcciones tras haber sido aprobada
+                    marcan «Vista» y deciden; en revisión, la empresa solo consulta */}
+                {permisos?.avanzarCandidatos && !estudianteOculto && (
                     <ExpedienteDecisionBar
                         postulacionId={postulacion.id}
                         nombreCandidato={identidad ? `${identidad.nombre} ${identidad.apellidoPaterno}` : "Candidato"}
                         estatusActual={postulacion.estatus}
                         versionActual={postulacion.version}
-                        registrarPrimeraVista
+                        registrarPrimeraVista={postulacion.estatus !== "CANCELADA"}
                         puedeDecidir={!postulacion.vacante.procesoConcluidoAt}
+                        puedeSeleccionar={permisos.seleccionar}
+                        // El chat sigue como estaba, solo para la empresa aprobada y con su interruptor encendido (P-GEN-05)
+                        puedeInvitarAConversar={estaEncendido("chat") && empresa?.estatus_verificacion === "APROBADA"}
                     />
                 )}
+                {empresa && permisos && !permisos.avanzarCandidatos && (
+                    <p role="status" className="bg-white rounded-[24px] p-5 border border-slate-200 shadow-sm text-sm font-semibold text-slate-600">
+                        {motivoSinPermiso(empresa, "avanzar")}
+                    </p>
+                )}
 
-                {/* Banner informativo de snapshot */}
+                {estudianteOculto ? (
+                    <div className="bg-slate-100/70 rounded-[24px] p-6 border border-slate-200/80 flex items-start gap-4 shadow-sm">
+                        <div className="p-2.5 bg-slate-200/70 rounded-xl shrink-0">
+                            <UserX className="w-5 h-5 text-slate-600" />
+                        </div>
+                        <div>
+                            <h5 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-1">{postulacion.estudiante ? USUARIO_NO_DISPONIBLE : ESTUDIANTE_DADO_DE_BAJA}</h5>
+                            <p className="text-[11px] font-semibold text-slate-500 leading-relaxed">
+                                {AVISO_CUENTA_NO_DISPONIBLE} Se conserva el estatus de la postulación, sin los datos del candidato.
+                            </p>
+                        </div>
+                    </div>
+                ) : (
                 <div className="bg-slate-100/70 rounded-[24px] p-6 border border-slate-200/80 flex items-start gap-4 shadow-sm">
                     <div className="p-2.5 bg-slate-200/70 rounded-xl shrink-0">
                         <Clock className="w-5 h-5 text-slate-600" />
@@ -154,13 +213,40 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                         </p>
                     </div>
                 </div>
+                )}
+
+                {contacto && (
+                    <section aria-label="Contacto del seleccionado" className="bg-emerald-50/60 rounded-[24px] p-6 border border-emerald-200/80 shadow-sm space-y-3">
+                        <h3 className="text-xs font-black text-emerald-900 uppercase tracking-wider">Contacto</h3>
+                        <p className="text-[11px] font-semibold text-emerald-800/80">
+                            Seleccionaste a este candidato: contáctalo para seguir el proceso fuera de Joby.
+                        </p>
+                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 text-sm font-semibold text-slate-700">
+                            <a href={`mailto:${contacto.usuario.correo}`} className="flex items-center gap-1.5 hover:text-emerald-700 break-all">
+                                <Mail className="w-4 h-4 text-emerald-600 shrink-0" />
+                                {contacto.usuario.correo}
+                            </a>
+                            {contacto.telefono ? (
+                                <a href={`tel:${contacto.telefono.replace(/[^\d+]/g, "")}`} className="flex items-center gap-1.5 hover:text-emerald-700">
+                                    <Phone className="w-4 h-4 text-emerald-600 shrink-0" />
+                                    {contacto.telefono}
+                                </a>
+                            ) : (
+                                <span className="flex items-center gap-1.5 text-slate-400">
+                                    <Phone className="w-4 h-4 shrink-0" />
+                                    {SIN_TELEFONO}
+                                </span>
+                            )}
+                        </div>
+                    </section>
+                )}
 
                 {/* Detalles de la postulación (Vacante, estatus y fecha de envío) */}
                 <div className="bg-white rounded-[24px] p-6 border border-slate-200/80 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-6">
                     <div className="space-y-1">
                         <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest">Vacante Asociada</p>
                         <p className="text-sm font-black text-slate-800 leading-snug">{vacanteSnapshot?.titulo ?? "Vacante sin datos históricos"}</p>
-                        <p className="text-[11px] font-bold text-teal-600 uppercase">{vacanteSnapshot?.empresaNombre ?? "Empresa sin datos históricos"}</p>
+                        <p className="text-[11px] font-bold text-teal-600 uppercase">{empresaOculta ? USUARIO_NO_DISPONIBLE : vacanteSnapshot?.empresaNombre ?? "Empresa sin datos históricos"}</p>
                     </div>
                     <div className="space-y-1">
                         <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest">Estatus de Postulación</p>
@@ -173,7 +259,7 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                                 postulacion.estatus === "ACEPTADA" ? "bg-emerald-50 text-emerald-600 border-emerald-100" :
                                 "bg-slate-50 text-slate-400 border-slate-200"
                             )}>
-                                {postulacion.estatus === "ACEPTADA" ? "SELECCIONADA" : postulacion.estatus}
+                                {ETIQUETA_ESTATUS_POSTULACION[postulacion.estatus]}
                             </span>
                         </div>
                     </div>
@@ -181,7 +267,7 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                         <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest">Fecha de Envío</p>
                         <p className="text-sm font-black text-slate-800 pt-0.5 flex items-center gap-1.5">
                             <Calendar className="w-4 h-4 text-slate-400" />
-                            {new Date(postulacion.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}
+                            {formatearInstante(postulacion.createdAt, "larga")}
                         </p>
                     </div>
                 </div>
@@ -219,10 +305,6 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                                 <MapPin className="w-4 h-4 text-slate-400" />
                                 {identidad.municipio ? `${identidad.municipio}, ${identidad.estado}` : "Ubicación"}
                             </span>
-                            <span className="flex items-center gap-1.5">
-                                <Mail className="w-4 h-4 text-slate-400" />
-                                {identidad.matricula}
-                            </span>
                         </div>
 
                         <div className="flex flex-wrap gap-2 pt-2 justify-center md:justify-start">
@@ -233,7 +315,7 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                             )}
                             {Array.isArray(identidad.tipos_contrato) && identidad.tipos_contrato.map((tipo: string) => (
                                 <span key={tipo} className="px-3 py-1 bg-teal-50 text-teal-600 border border-teal-100 rounded-xl text-[10px] font-black uppercase tracking-widest">
-                                    {tipo.replace(/_/g, ' ')}
+                                    {etiquetaContrato(tipo)}
                                 </span>
                             ))}
                         </div>
@@ -312,7 +394,7 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                                         <h4 className="font-bold text-slate-800 text-sm">{exp.puesto}</h4>
                                         <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wide flex items-center gap-1">
                                             <Calendar className="w-3 h-3 text-slate-300" />
-                                            {new Date(exp.fechaInicio).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })} - {exp.fechaFin ? new Date(exp.fechaFin).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : 'Actualidad'}
+                                            {formatearFechaGuardada(exp.fechaInicio, "mesAnio")} - {exp.fechaFin ? formatearFechaGuardada(exp.fechaFin, "mesAnio") : 'Actualidad'}
                                         </span>
                                     </div>
                                     <p className="text-xs text-slate-500 font-bold uppercase">{exp.empresa}</p>
@@ -356,7 +438,7 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                                         </div>
                                         <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wide flex items-center gap-1 shrink-0">
                                             <Calendar className="w-3 h-3 text-slate-300" />
-                                            {new Date(proy.fechaInicio).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })} - {proy.fechaFin ? new Date(proy.fechaFin).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : 'En Desarrollo'}
+                                            {formatearFechaGuardada(proy.fechaInicio, "mesAnio")} - {proy.fechaFin ? formatearFechaGuardada(proy.fechaFin, "mesAnio") : 'En Desarrollo'}
                                         </span>
                                     </div>
                                     {proy.puntos_clave && proy.puntos_clave.length > 0 && (
@@ -396,12 +478,13 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                 )}
 
                 {/* Currículum Adjunto */}
+                {!estudianteOculto && (
                 <div className="space-y-4">
                     <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center gap-2 ml-2">
                         <ShieldCheck className="w-4 h-4 text-teal-600" />
                         Currículum Adjunto (PDF Inmutable)
                     </h3>
-                    {postulacion.cv_url_snapshot ? (
+                    {urlCV ? (
                         <div className="bg-white rounded-[24px] border border-slate-200 shadow-sm overflow-hidden">
                             <div className="p-4 bg-slate-50 border-b border-slate-200/60 flex flex-col sm:flex-row items-center justify-between gap-4">
                                 <div className="flex items-center gap-3">
@@ -414,7 +497,7 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                                     </div>
                                 </div>
                                 <a 
-                                    href={postulacion.cv_url_snapshot} 
+                                    href={urlCV}
                                     target="_blank" 
                                     rel="noopener noreferrer"
                                     className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 font-black text-xs"
@@ -425,7 +508,7 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                             </div>
                             <div className="w-full bg-slate-100 flex items-center justify-center">
                                 <iframe 
-                                    src={`${postulacion.cv_url_snapshot}#toolbar=0&navpanes=0`}
+                                    src={`${urlCV}#toolbar=0&navpanes=0`}
                                     className="w-full h-[800px] border-0"
                                     title="Vista previa del CV"
                                 />
@@ -443,6 +526,7 @@ export default async function PerfilSnapshotPage({ params }: { params: Promise<{
                         </div>
                     )}
                 </div>
+                )}
             </main>
         </div>
     );

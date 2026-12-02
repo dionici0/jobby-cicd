@@ -72,8 +72,9 @@ export default function RecuperarContrasenaPage() {
           description: result.error
         })
       } else if (result?.success) {
-        toast.success("Correo reenviado", {
-          description: "Se ha enviado un nuevo enlace de recuperación."
+        // HZ-11: no dice que se envió un enlace nuevo; la respuesta es la misma exista o no el correo
+        toast.success("Solicitud procesada", {
+          description: result.message
         })
       }
     } catch (err) {
@@ -156,8 +157,8 @@ export default function RecuperarContrasenaPage() {
               )}
 
               <div className="p-4 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400 rounded-2xl text-sm border border-emerald-100 dark:border-emerald-950">
-                Hemos procesado tu solicitud. 
-                recibirás instrucciones en unos momentos.
+                Hemos procesado tu solicitud. Si el correo está registrado, recibirás un enlace de
+                recuperación en unos minutos.
               </div>
               <p className="text-muted-foreground text-xs">
                 ¿No recibiste el correo? Revisa tu carpeta de spam o correo no deseado.

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Document, Page, Text, View, StyleSheet, Font, Image, Svg, Path } from '@react-pdf/renderer';
+import { formatearFechaGuardada } from "@/lib/fechasChetumal";
 
 // Base Styles mapping
 const baseStyles = StyleSheet.create({
@@ -296,10 +297,10 @@ export const PlantillaCV = ({ data, accentColor = '#0F766E', showPhoto = true, t
       { id: 'educacion_extra', visible: true }
   ];
 
+  // Inicio y fin son fechas de calendario: se muestran con su fecha guardada (RN-GEN-04).
   const formatDate = (dateString: string) => {
       if (!dateString) return '';
-      const date = new Date(dateString);
-      return date.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+      return formatearFechaGuardada(dateString, "mesAnio");
   }
 
   const isVisible = (id: string) => {

@@ -12,9 +12,11 @@ interface AvatarEmpresaProps {
     logoActualUrl: string | null;
     iniciales: string;
     editable?: boolean;
+    /** DEC-017: la empresa aprobada cambia su logo, pero no lo quita. */
+    puedeQuitar?: boolean;
 }
 
-export default function AvatarEmpresa({ logoActualUrl, iniciales, editable = true }: AvatarEmpresaProps) {
+export default function AvatarEmpresa({ logoActualUrl, iniciales, editable = true, puedeQuitar = true }: AvatarEmpresaProps) {
     const [modalAbierto, setModalAbierto] = useState(false);
     const [modalEliminar, setModalEliminar] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -109,13 +111,13 @@ export default function AvatarEmpresa({ logoActualUrl, iniciales, editable = tru
                         <div className="absolute inset-0 bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center rounded-2xl m-1 overflow-hidden">
                             <label className={cn(
                                 "flex flex-col items-center justify-center w-full hover:bg-white/20 transition-colors cursor-pointer",
-                                logoActualUrl ? "h-1/2 border-b border-white/10" : "h-full"
+                                logoActualUrl && puedeQuitar ? "h-1/2 border-b border-white/10" : "h-full"
                             )}>
                                 <Camera className="w-5 h-5 mb-0.5" />
                                 <span className="text-[9px] font-black uppercase tracking-tighter">Cambiar</span>
                                 <input type="file" aria-label="Cambiar logo" accept="image/png, image/jpeg, image/webp" className="hidden" onChange={onFileChange} />
                             </label>
-                            {logoActualUrl && (
+                            {logoActualUrl && puedeQuitar && (
                                 <button
                                     type="button"
                                     aria-label="Eliminar logo"
@@ -180,7 +182,7 @@ export default function AvatarEmpresa({ logoActualUrl, iniciales, editable = tru
             )}
 
             {/* MODAL DE CONFIRMACIÓN PARA ELIMINAR */}
-            {editable && modalEliminar && (
+            {editable && puedeQuitar && modalEliminar && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in">
                     <div className="bg-white rounded-2xl w-full max-w-sm p-6 text-center shadow-2xl animate-in zoom-in-95">
                         <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">

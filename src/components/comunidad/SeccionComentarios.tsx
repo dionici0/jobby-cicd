@@ -10,6 +10,8 @@ import {
 } from "@/actions/comunidad/comentarios";
 import { Send, Trash2, User, Building2, Loader2, AlertCircle, CornerDownRight, X } from "lucide-react";
 import ModalReportar from "./ModalReportar";
+import { formatearInstante } from "@/lib/fechasChetumal";
+import { ESTUDIANTE_DADO_DE_BAJA, USUARIO_NO_DISPONIBLE } from "@/lib/cuentas/visibilidad";
 
 interface SeccionComentariosProps {
     publicacionId: number;
@@ -34,6 +36,22 @@ type RaizAPI = RespuestaAPI & {
 
 const PAGE_SIZE = 10;
 const RESPUESTAS_POR_PAGINA = 10;
+
+type AutorComentario = {
+    noDisponible?: boolean;
+    /** RN-CTA-19: la cuenta del autor se borró; el comentario se conserva sin su nombre. */
+    dadoDeBaja?: boolean;
+    estudiante?: { nombre?: string | null; apellidoPaterno?: string | null } | null;
+    empresa?: { nombre_comercial?: string | null } | null;
+};
+
+// RN-GEN-05: el servidor marca `noDisponible` al autor que ya no se muestra (sin estudiante ni empresa).
+function nombreDelAutor(perfil: AutorComentario | null | undefined): string {
+    if (perfil?.dadoDeBaja) return ESTUDIANTE_DADO_DE_BAJA;
+    if (perfil?.noDisponible) return USUARIO_NO_DISPONIBLE;
+    if (perfil?.empresa) return perfil.empresa.nombre_comercial || "Empresa";
+    return `${perfil?.estudiante?.nombre || "Usuario"} ${perfil?.estudiante?.apellidoPaterno || ""}`.trim();
+}
 
 async function fetchComentariosPage(args: {
     publicacionId: number;
@@ -230,12 +248,12 @@ export default function SeccionComentarios({
 
     function renderCabeceraAutor(perfil: any) {
         const esEmpresa = !!perfil.empresa;
-        const nombre = esEmpresa
-            ? perfil.empresa?.nombre_comercial
-            : `${perfil.estudiante?.nombre || "Usuario"} ${perfil.estudiante?.apellidoPaterno || ""}`.trim();
-        const subtitulo = esEmpresa
-            ? "Empresa Verificada"
-            : perfil.estudiante?.carrera?.nombre || "Estudiante UTCH";
+        const nombre = nombreDelAutor(perfil);
+        const subtitulo = perfil.noDisponible
+            ? null
+            : esEmpresa
+                ? "Empresa Verificada"
+                : perfil.estudiante?.carrera?.nombre || "Estudiante UTCH";
         const avatar = esEmpresa ? perfil.empresa?.logo_url : perfil.estudiante?.foto_perfil_url;
 
         return (
@@ -252,9 +270,11 @@ export default function SeccionComentarios({
                 <span className="font-bold text-stone-900 dark:text-stone-100 text-[11px] truncate">
                     {nombre}
                 </span>
-                <span className="text-[10px] text-stone-400 truncate">
-                    · {subtitulo}
-                </span>
+                {subtitulo && (
+                    <span className="text-[10px] text-stone-400 truncate">
+                        · {subtitulo}
+                    </span>
+                )}
             </div>
         );
     }
@@ -301,7 +321,7 @@ export default function SeccionComentarios({
                     {comentarios.map(c => {
                         if (c.activo === false) return null;
                         const perfil = c.autorPerfil;
-                        const nombreAutor = `${perfil.estudiante?.nombre || "Usuario"} ${perfil.estudiante?.apellidoPaterno || ""}`.trim() || perfil.empresa?.nombre_comercial;
+                        const nombreAutor = nombreDelAutor(perfil);
                         const respuestasIniciales = c.respuestas;
                         const respuestasCargadas = respuestasExtra[c.id] ?? [];
                         const respuestasAMostrar = [...respuestasIniciales, ...respuestasCargadas];
@@ -351,20 +371,17 @@ export default function SeccionComentarios({
 
                                         <div className="flex items-center gap-3 mt-1.5">
                                             <span className="text-[10px] text-stone-400">
-                                                {new Date(c.createdAt).toLocaleDateString([], {
-                                                    month: "short",
-                                                    day: "numeric",
-                                                    hour: "2-digit",
-                                                    minute: "2-digit"
-                                                })}
+                                                {formatearInstante(c.createdAt, "diaMesHora")}
                                             </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => setParentIdForm(parentIdForm === c.id ? null : c.id)}
-                                                className="text-[10px] font-bold text-teal-700 dark:text-teal-400 hover:underline"
-                                            >
-                                                Responder
-                                            </button>
+                                            {!perfil.noDisponible && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setParentIdForm(parentIdForm === c.id ? null : c.id)}
+                                                    className="text-[10px] font-bold text-teal-700 dark:text-teal-400 hover:underline"
+                                                >
+                                                    Responder
+                                                </button>
+                                            )}
                                             {c.totalRespuestas !== undefined && c.totalRespuestas > 0 && (
                                                 <span className="text-[10px] text-stone-400">
                                                     · {c.totalRespuestas} respuesta{c.totalRespuestas !== 1 ? "s" : ""}
@@ -419,7 +436,7 @@ export default function SeccionComentarios({
                                                             <ModalReportar
                                                                 tipoDestino="COMENTARIO"
                                                                 targetId={r.id}
-                                                                tituloElemento={`Respuesta de ${nombreAutor}`}
+                                                                tituloElemento={`Respuesta de ${nombreDelAutor(r.autorPerfil)}`}
                                                             />
                                                             <button
                                                                 onClick={() => handleEliminar(r.id)}
@@ -431,12 +448,7 @@ export default function SeccionComentarios({
                                                         </div>
                                                     </div>
                                                     <span className="text-[10px] text-stone-400 mt-1 block">
-                                                        {new Date(r.createdAt).toLocaleDateString([], {
-                                                            month: "short",
-                                                            day: "numeric",
-                                                            hour: "2-digit",
-                                                            minute: "2-digit"
-                                                        })}
+                                                        {formatearInstante(r.createdAt, "diaMesHora")}
                                                     </span>
                                                 </div>
                                             </div>

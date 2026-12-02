@@ -17,6 +17,7 @@ import { logoutAction } from "@/actions/auth";
 import { MobileHeader } from "@/components/mobile/MobileHeader";
 import { ToggleComunidad } from "@/components/mobile/ToggleComunidad";
 import { BotonCerrarSesion } from "@/components/mobile/BotonCerrarSesion";
+import { estaEncendido } from "@/lib/interruptores";
 
 export const metadata: Metadata = {
     title: "Configuración",
@@ -35,8 +36,12 @@ export default async function MobileConfiguracionPage() {
         redirect("/m/login");
     }
 
-    const perfilRes = await obtenerMiPerfilComunidadAction();
-    const presenciaSocialActiva = !!perfilRes?.perfil?.presenciaSocialActiva;
+    // Con la comunidad apagada (RN-GEN-01) no se crea ni se consulta su perfil, y su sección no aparece
+    const comunidadDisponible = estaEncendido("comunidad");
+    // RN-GEN-01: con el chat apagado sus textos no lo mencionan
+    const chatDisponible = estaEncendido("chat");
+    const perfilRes = comunidadDisponible ? await obtenerMiPerfilComunidadAction() : null;
+    const presenciaSocialActiva = !!(perfilRes && "perfil" in perfilRes && perfilRes.perfil?.presenciaSocialActiva);
 
     const urlWeb =
         process.env.NEXT_PUBLIC_APP_URL ||
@@ -65,7 +70,7 @@ export default async function MobileConfiguracionPage() {
                 </Section>
 
                 {/* Comunidad */}
-                <Section titulo="Comunidad" icono={<Globe className="w-3.5 h-3.5" />}>
+                {comunidadDisponible && <Section titulo="Comunidad" icono={<Globe className="w-3.5 h-3.5" />}>
                     <ToggleComunidad
                         initialValue={presenciaSocialActiva}
                     />
@@ -78,7 +83,7 @@ export default async function MobileConfiguracionPage() {
                             pudiendo leer el contenido de la comunidad.
                         </span>
                     </div>
-                </Section>
+                </Section>}
 
                 {/* Notificaciones */}
                 <Section titulo="Notificaciones" icono={<Bell className="w-3.5 h-3.5" />}>
@@ -88,7 +93,7 @@ export default async function MobileConfiguracionPage() {
                                 Notificaciones push
                             </p>
                             <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
-                                Recibe avisos cuando te escriban al chat.
+                                {chatDisponible ? "Recibe avisos cuando te escriban al chat." : "Avisos en tu teléfono aunque la app esté cerrada."}
                             </p>
                         </div>
                         <TogglePushPending />
@@ -117,7 +122,7 @@ export default async function MobileConfiguracionPage() {
                                 Términos y Condiciones
                             </p>
                             <p className="text-[11px] text-muted-foreground leading-snug">
-                                Incluye aviso de monitoreo de conversaciones.
+                                {chatDisponible ? "Incluye aviso de monitoreo de conversaciones." : "Reglas de uso de Joby."}
                             </p>
                         </div>
                         <ExternalLink className="w-4 h-4 text-muted-foreground shrink-0" />

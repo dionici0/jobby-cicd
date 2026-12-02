@@ -10,8 +10,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import PostulacionCard from "./PostulacionCard";
-import { EstatusPostulacion, EstatusVacante } from "@prisma/client";
-import { postulacionesVisibles } from "@/lib/reglasPostulacion";
+import { EstatusVacante } from "@prisma/client";
+import { SELECT_TARJETA_POSTULACION, aTarjetaPostulacion, conteosDePestanas, filtroPestanaPostulaciones } from "@/lib/postulaciones/misPostulaciones";
 import {
     FILTROS_POSTULACIONES,
     FiltroPostulaciones,
@@ -27,6 +27,12 @@ import {
 } from "@/components/joby";
 
 const POSTULACIONES_POR_PAGINA = 20;
+
+/** RN-POS-14: «Todas» vacía porque lo terminado hace más de 30 días ya solo está en su pestaña. Provisional (KAN-42). */
+const TEXTO_SOLO_ANTIGUAS = {
+    titulo: "No tienes postulaciones recientes",
+    descripcion: "Las que terminaron hace más de 30 días siguen en «No seleccionadas» y «Canceladas».",
+};
 
 export default async function MisPostulacionesPage(props: {
     searchParams?: Promise<{ cursor?: string; filtro?: string }> | { cursor?: string; filtro?: string };
@@ -52,59 +58,33 @@ export default async function MisPostulacionesPage(props: {
 
     const estudianteId = usuario.estudiante.id;
 
-    // Paginación cursor: traer POSTULACIONES_POR_PAGINA + 1 para detectar "hay más".
-    const postulacionesCrudas = await prisma.postulacion.findMany({
-        where: { estudianteId },
-        take: POSTULACIONES_POR_PAGINA + 1,
-        ...(cursorNum ? { cursor: { id: cursorNum }, skip: 1 } : {}),
-        orderBy: { createdAt: "desc" },
-        include: {
-            vacante: {
-                include: { empresa: true }
-            },
-            asignacionPlaza: true,
-            solicitudesContacto: {
-                where: { estatus: "PENDIENTE" }
-            },
-            eventos: {
-                orderBy: { createdAt: "desc" },
-                take: 3
-            }
-        }
-    });
-
-    // Conteo global por estatus para los stat-cards del hero
-    // (sobre TODAS las postulaciones del estudiante, no solo la página actual).
-    const conteoPorEstatus = await prisma.postulacion.groupBy({
-        by: ["estatus"],
-        where: { estudianteId },
-        _count: { _all: true },
-    });
-    const conteos: Record<string, number> = {};
-    for (const c of conteoPorEstatus) conteos[c.estatus] = c._count._all;
-
+    // RN-POS-14 (DEC-041): el filtro de la pestaña va en la consulta, así la página, los conteos y «Cargar más»
+    // coinciden con lo que se ve. Paginación por cursor: se trae una de más para saber si hay más. El cursor se
+    // excluye por id y no con `skip: 1`: si la tarjeta del cursor ya no cumple el filtro (cambió de estatus o
+    // cumplió 30 días), `skip` se saltaría la siguiente.
     const ahora = new Date();
-    const postulacionesVisiblesCrudas = postulacionesCrudas.filter((p) =>
-        postulacionesVisibles(
-            {
-                estatus: p.estatus as typeof p.estatus,
-                canceladaAt: p.canceladaAt,
-                resueltaAt: p.resueltaAt,
-                createdAt: p.createdAt,
-            },
-            ahora,
-        ),
-    );
+    const filtro = filtroPestanaPostulaciones(estudianteId, filtroActivo, ahora);
+    const [postulacionesCrudas, conteoPorEstatus, totalTodas] = await Promise.all([
+        prisma.postulacion.findMany({
+            where: cursorNum ? { AND: [filtro, { id: { not: cursorNum } }] } : filtro,
+            take: POSTULACIONES_POR_PAGINA + 1,
+            ...(cursorNum ? { cursor: { id: cursorNum } } : {}),
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            // RN-POS-12, RN-POS-05: solo lo que la tarjeta muestra
+            select: SELECT_TARJETA_POSTULACION,
+        }),
+        // Conteo por estatus para las pestañas: cada una cuenta todas las suyas
+        prisma.postulacion.groupBy({
+            by: ["estatus"],
+            where: { estudianteId },
+            _count: { _all: true },
+        }),
+        // «Todas» cuenta lo mismo que muestra: sin las terminadas hace más de 30 días
+        prisma.postulacion.count({ where: filtroPestanaPostulaciones(estudianteId, "TODAS", ahora) }),
+    ]);
 
-    // Aplicar filtro consolidado (TODAS / EN_PROCESO / ACEPTADA / RECHAZADA / CANCELADA).
-    const postulacionesFiltradas = filtroDef.estatus.length === 0
-        ? postulacionesVisiblesCrudas
-        : postulacionesVisiblesCrudas.filter((p) =>
-            filtroDef.estatus.includes(p.estatus as EstatusPostulacion)
-        );
-
-    const hayMas = postulacionesFiltradas.length > POSTULACIONES_POR_PAGINA;
-    const visibles = hayMas ? postulacionesFiltradas.slice(0, POSTULACIONES_POR_PAGINA) : postulacionesFiltradas;
+    const hayMas = postulacionesCrudas.length > POSTULACIONES_POR_PAGINA;
+    const visibles = hayMas ? postulacionesCrudas.slice(0, POSTULACIONES_POR_PAGINA) : postulacionesCrudas;
     const siguienteCursor = hayMas ? visibles[visibles.length - 1].id : null;
 
     const postulaciones = [...visibles].sort((a, b) => {
@@ -112,25 +92,13 @@ export default async function MisPostulacionesPage(props: {
         const pb = prioridadOrdenEstatus(b.vacante.estatus as EstatusVacante)
         if (pa !== pb) return pa - pb
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    });
+    }).map(aTarjetaPostulacion);
 
-    // Conteos por estatus (para los chips de filtro).
-    const enProceso =
-        (conteos[EstatusPostulacion.ENVIADA] ?? 0) +
-        (conteos[EstatusPostulacion.VISTA] ?? 0) +
-        (conteos[EstatusPostulacion.EN_REVISION] ?? 0);
-    const seleccionadas = conteos[EstatusPostulacion.ACEPTADA] ?? 0;
-    const rechazadas = conteos[EstatusPostulacion.RECHAZADA] ?? 0;
-    const canceladas = conteos[EstatusPostulacion.CANCELADA] ?? 0;
-    const total = enProceso + seleccionadas + rechazadas + canceladas;
-
-    const conteosPorFiltro: Record<FiltroPostulaciones, number> = {
-        TODAS: total,
-        EN_PROCESO: enProceso,
-        ACEPTADA: seleccionadas,
-        RECHAZADA: rechazadas,
-        CANCELADA: canceladas,
-    };
+    // Conteos de los chips de filtro. El encabezado cuenta todas las postulaciones del estudiante; la pestaña
+    // «Todas», solo las que muestra
+    const { conteos: conteosPorFiltro, total } = conteosDePestanas(conteoPorEstatus, totalTodas);
+    // RN-POS-14: tiene postulaciones, pero todas terminaron hace más de 30 días
+    const soloAntiguas = filtroActivo === "TODAS" && totalTodas === 0 && total > 0;
 
     const buildHref = (filtro: FiltroPostulaciones, cursor?: number | null) => {
         const params = new URLSearchParams();
@@ -216,14 +184,18 @@ export default async function MisPostulacionesPage(props: {
                     tone="primary"
                     icon={<Search className="w-7 h-7" />}
                     title={
-                        filtroActivo === "TODAS"
-                            ? "Aún no has postulado a ninguna vacante"
-                            : `No tienes postulaciones en “${filtroDef.nombre}”`
+                        soloAntiguas
+                            ? TEXTO_SOLO_ANTIGUAS.titulo
+                            : filtroActivo === "TODAS"
+                                ? "Aún no has postulado a ninguna vacante"
+                                : `No tienes postulaciones en “${filtroDef.nombre}”`
                     }
                     description={
-                        filtroActivo === "TODAS"
-                            ? "Explora las vacantes disponibles y comienza tu historial profesional en la UT Chetumal."
-                            : "Cambia de filtro o postula a una nueva vacante para ver más resultados."
+                        soloAntiguas
+                            ? TEXTO_SOLO_ANTIGUAS.descripcion
+                            : filtroActivo === "TODAS"
+                                ? "Explora las vacantes disponibles y comienza tu historial profesional en la UT Chetumal."
+                                : "Cambia de filtro o postula a una nueva vacante para ver más resultados."
                     }
                     action={
                         filtroActivo === "TODAS" ? (

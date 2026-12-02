@@ -4,8 +4,11 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+const mocks = vi.hoisted(() => ({ push: vi.fn(), actualizar: vi.fn() }));
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock("@/actions/perfil", () => ({
-  actualizarPasswordEstudiante: vi.fn(),
+  actualizarPasswordEstudiante: mocks.actualizar,
 }));
 
 import SeccionSeguridad from "./SeccionSeguridad";
@@ -40,5 +43,18 @@ describe("SeccionSeguridad", () => {
     await user.click(screen.getByRole("button", { name: /Seguridad/ }));
 
     expect(onToggle).toHaveBeenCalled();
+  });
+
+  it("RN-CTA-17 al cambiar la contraseña se cierra la sesión y lleva a entrar de nuevo", async () => {
+    mocks.actualizar.mockResolvedValue({ success: true });
+    const user = userEvent.setup();
+    render(<SeccionSeguridad isOpen onToggle={() => {}} />);
+    const campos = document.querySelectorAll<HTMLInputElement>("input[type=password]");
+    await user.type(campos[0], "Actual1234");
+    await user.type(campos[1], "Nueva12345");
+    await user.type(campos[2], "Nueva12345");
+    await user.click(screen.getByRole("button", { name: /Actualizar contraseña/ }));
+    await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/login"));
+    expect(mocks.actualizar).toHaveBeenCalledWith({ passwordActual: "Actual1234", passwordNuevo: "Nueva12345" });
   });
 });

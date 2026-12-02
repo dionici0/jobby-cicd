@@ -2,22 +2,26 @@
 
 import { prisma } from "@/lib/prisma";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
+import { filtroVacanteVisibleParaEstudiantes } from "@/lib/vacanteEstatus";
+import { urlPerfilPublicoVacante } from "@/lib/vacanteUrls";
+import { etiquetaContrato, etiquetaModalidad } from "@/lib/etiquetasVacante";
+import { elegirRecomendaciones } from "@/lib/recomendacionesVacantes";
+
+// DEC-089 (opción B): las vacantes que piden habilidades que el estudiante tiene, ordenadas por cuántas coinciden y
+// luego por fecha (`elegirRecomendaciones`). Sin porcentaje y sin IA: no gasta tokens.
 
 export interface RecomendacionExplicable {
     vacanteId: number;
     titulo: string;
+    /** El detalle de la vacante (perfil público de la empresa con la vacante abierta) */
+    enlace: string;
     empresaNombre: string;
-    empresaLogo?: string | null;
+    /** Ya con su nombre en español (HZ-117) */
     modalidad: string;
     tipoContrato: string;
     estado?: string | null;
     municipio?: string | null;
-    sueldoMin?: number | null;
-    sueldoMax?: number | null;
-    score: number; // 0 a 100
-    nivelAfinidad: "ALTA" | "MEDIA" | "EXPLORATORIA";
-    razonesPositivas: string[];
-    puntosMejora: string[];
+    /** Las habilidades que pide la vacante y el estudiante tiene, y las que le faltan */
     habilidadesCoincidentes: string[];
     habilidadesFaltantes: string[];
 }
@@ -34,150 +38,46 @@ export async function obtenerRecomendacionesExplicablesAction(): Promise<{
 
     const estudiante = await prisma.estudiante.findUnique({
         where: { id: usuario.estudiante.id },
-        include: {
-            carrera: true,
-            experienciasAcreditadas: {
-                where: {
-                    estatusConfirmacion: { in: ["CONFIRMADA_EMPRESA", "CONFIRMADA_INSTITUCION"] }
-                }
-            }
-        }
+        select: { habilidades: true },
     });
+    if (!estudiante) return { success: false, error: "Estudiante no encontrado." };
+    if (estudiante.habilidades.length === 0) return { success: true, recomendaciones: [] };
 
-    if (!estudiante) {
-        return { success: false, error: "Estudiante no encontrado." };
-    }
+    // RN-VAC-04 + RN-GEN-05: solo vacantes que el estudiante puede ver. Primero lo mínimo de todas para elegir; los
+    // detalles (con el logo) solo de las elegidas
+    const candidatas = await prisma.vacante.findMany({
+        where: filtroVacanteVisibleParaEstudiantes(),
+        select: { id: true, habilidades_req: true, createdAt: true },
+    });
+    const elegidas = elegirRecomendaciones(estudiante.habilidades, candidatas);
+    if (elegidas.length === 0) return { success: true, recomendaciones: [] };
 
-    const vacantes = await prisma.vacante.findMany({
-        where: { estatus: "ABIERTA" },
-        include: {
-            empresa: {
-                select: {
-                    id: true,
-                    nombre_comercial: true,
-                    logo_url: true,
-                    estado: true,
-                    municipio: true
-                }
-            }
+    const detalles = await prisma.vacante.findMany({
+        where: { id: { in: elegidas.map((v) => v.id) } },
+        select: {
+            id: true, empresaId: true, titulo: true, modalidad: true, tipo_contrato: true, estado: true, municipio: true,
+            // Sin el logo: el widget no lo muestra (HZ-133)
+            empresa: { select: { nombre_comercial: true } },
         },
-        take: 30
     });
+    const porId = new Map(detalles.map((d) => [d.id, d]));
 
-    const habilidadesEstudiante = (estudiante.habilidades || []).map(h => h.trim().toLowerCase());
-    const tiposContratoBuscados = estudiante.tipos_contrato || [];
-    const carreraNombre = estudiante.carrera?.nombre?.toLowerCase() || "";
-    const tieneExperienciaConfirmada = estudiante.experienciasAcreditadas.length > 0;
-
-    const recomendaciones: RecomendacionExplicable[] = vacantes.map(vacante => {
-        let score = 0;
-        const razonesPositivas: string[] = [];
-        const puntosMejora: string[] = [];
-        const coincidentes: string[] = [];
-        const faltantes: string[] = [];
-
-        // 1. Habilidades (Máximo 40 puntos)
-        const reqHabs = vacante.habilidades_req || [];
-        if (reqHabs.length > 0) {
-            reqHabs.forEach(h => {
-                const hTrim = h.trim();
-                const hLower = hTrim.toLowerCase();
-                if (habilidadesEstudiante.some(eh => eh.includes(hLower) || hLower.includes(eh))) {
-                    coincidentes.push(hTrim);
-                } else {
-                    faltantes.push(hTrim);
-                }
-            });
-
-            const ratio = coincidentes.length / reqHabs.length;
-            const puntosHabilidades = Math.round(ratio * 40);
-            score += puntosHabilidades;
-
-            if (coincidentes.length > 0) {
-                razonesPositivas.push(`Coincides en ${coincidentes.length} habilidad(es) requerida(s): ${coincidentes.slice(0, 3).join(", ")}${coincidentes.length > 3 ? "..." : ""}`);
-            }
-            if (faltantes.length > 0) {
-                puntosMejora.push(`Habilidad requerida no listada en tu perfil: ${faltantes.slice(0, 2).join(", ")}`);
-            }
-        } else {
-            score += 20; // Si no especifica habilidades requeridas
-        }
-
-        // 2. Afinidad con Carrera / Título (Máximo 30 puntos)
-        const tituloVacanteLower = vacante.titulo.toLowerCase();
-        const descripcionLower = vacante.descripcion.toLowerCase();
-        
-        let matchCarrera = false;
-        if (carreraNombre.includes("software") || carreraNombre.includes("tecnolog") || carreraNombre.includes("inform")) {
-            if (tituloVacanteLower.includes("desarroll") || tituloVacanteLower.includes("software") || tituloVacanteLower.includes("frontend") || tituloVacanteLower.includes("backend") || tituloVacanteLower.includes("program") || tituloVacanteLower.includes("web") || tituloVacanteLower.includes("sistemas")) {
-                matchCarrera = true;
-            }
-        } else if (carreraNombre.includes("gastro") || carreraNombre.includes("alimento")) {
-            if (tituloVacanteLower.includes("cocin") || tituloVacanteLower.includes("chef") || tituloVacanteLower.includes("gastro") || tituloVacanteLower.includes("alimento") || tituloVacanteLower.includes("restauran")) {
-                matchCarrera = true;
-            }
-        } else if (carreraNombre.includes("mecatr") || carreraNombre.includes("manten") || carreraNombre.includes("industr")) {
-            if (tituloVacanteLower.includes("manten") || tituloVacanteLower.includes("electr") || tituloVacanteLower.includes("mecatr") || tituloVacanteLower.includes("industr")) {
-                matchCarrera = true;
-            }
-        } else if (carreraNombre.includes("negocio") || carreraNombre.includes("admin") || carreraNombre.includes("turis")) {
-            if (tituloVacanteLower.includes("admin") || tituloVacanteLower.includes("ventas") || tituloVacanteLower.includes("recepc") || tituloVacanteLower.includes("turis") || tituloVacanteLower.includes("marketing")) {
-                matchCarrera = true;
-            }
-        }
-
-        if (matchCarrera || descripcionLower.includes(carreraNombre)) {
-            score += 30;
-            razonesPositivas.push(`Afinidad directa con tu carrera: ${estudiante.carrera?.nombre}`);
-        } else {
-            score += 10;
-        }
-
-        // 3. Tipo de Contrato y Disponibilidad (Máximo 15 puntos)
-        if (tiposContratoBuscados.length === 0 || tiposContratoBuscados.includes(vacante.tipo_contrato)) {
-            score += 15;
-            razonesPositivas.push(`Ofrece modalidad de contratación deseada: ${vacante.tipo_contrato.replace("_", " ")}`);
-        } else {
-            puntosMejora.push(`La vacante ofrece contrato ${vacante.tipo_contrato.replace("_", " ")}, distinto a tu preferencia habitual.`);
-        }
-
-        // 4. Experiencia Acreditada Previa (Máximo 15 puntos)
-        if (tieneExperienciaConfirmada) {
-            score += 15;
-            razonesPositivas.push(`Cuentas con ${estudiante.experienciasAcreditadas.length} experiencia(s) formalmente acreditada(s) por empresas o la UTCH.`);
-        }
-
-        // Normalizar a 100
-        score = Math.min(100, Math.max(10, score));
-
-        let nivelAfinidad: "ALTA" | "MEDIA" | "EXPLORATORIA" = "EXPLORATORIA";
-        if (score >= 75) nivelAfinidad = "ALTA";
-        else if (score >= 50) nivelAfinidad = "MEDIA";
-
-        return {
+    const recomendaciones = elegidas.flatMap(({ id, coincidentes, faltantes }) => {
+        const vacante = porId.get(id);
+        if (!vacante) return [];
+        return [{
             vacanteId: vacante.id,
             titulo: vacante.titulo,
+            enlace: urlPerfilPublicoVacante(vacante.empresaId, vacante.id),
             empresaNombre: vacante.empresa.nombre_comercial,
-            empresaLogo: vacante.empresa.logo_url,
-            modalidad: vacante.modalidad,
-            tipoContrato: vacante.tipo_contrato,
+            modalidad: etiquetaModalidad(vacante.modalidad),
+            tipoContrato: etiquetaContrato(vacante.tipo_contrato),
             estado: vacante.estado,
             municipio: vacante.municipio,
-            sueldoMin: vacante.sueldo_min,
-            sueldoMax: vacante.sueldo_max,
-            score,
-            nivelAfinidad,
-            razonesPositivas,
-            puntosMejora,
             habilidadesCoincidentes: coincidentes,
-            habilidadesFaltantes: faltantes
-        };
+            habilidadesFaltantes: faltantes,
+        }];
     });
 
-    recomendaciones.sort((a, b) => b.score - a.score);
-
-    return {
-        success: true,
-        recomendaciones
-    };
+    return { success: true, recomendaciones };
 }

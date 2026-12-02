@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
 import SelectorEstadoMunicipio from "@/components/SelectorEstadoMunicipio";
+import { formatearInstante } from "@/lib/fechasChetumal";
 
 // Validación RFC mexicano: 3-4 letras + 6 dígitos + 3 alfanuméricos
 const rfcRegex = /^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$/i;
@@ -159,6 +160,10 @@ export default function FormPaso1Empresa({ valoresIniciales, constanciaFiscal }:
                         <p className="text-xs text-amber-900/70 mt-2">
                             El documento solo estará disponible para el equipo que revisa empresas. Se elimina después de la revisión y no aparece en tu perfil público.
                         </p>
+                        {/* RN-EMP-12 (DEC-021). Texto provisional, fila 13 de «Detalles por definir» */}
+                        <p className="text-xs text-amber-900/70 mt-1">
+                            Si no envías tu solicitud a revisión en 30 días, borramos la constancia y tendrás que subirla de nuevo.
+                        </p>
                         <p className="text-xs text-amber-900/70 mt-1">
                             No adjuntes identificaciones personales, datos bancarios ni otros documentos que no se solicitan aquí.
                         </p>
@@ -171,7 +176,7 @@ export default function FormPaso1Empresa({ valoresIniciales, constanciaFiscal }:
                     </div>
                 ) : constanciaFiscal.disponible ? (
                     <div className="rounded-xl bg-white border border-amber-200 p-3 text-sm text-amber-900">
-                        Constancia cargada{constanciaFiscal.subidaAt ? ` el ${new Date(constanciaFiscal.subidaAt).toLocaleDateString("es-MX")}` : ""}; pendiente de revisión.
+                        Constancia cargada{constanciaFiscal.subidaAt ? ` el ${formatearInstante(constanciaFiscal.subidaAt, "numerica")}` : ""}; pendiente de revisión.
                     </div>
                 ) : null}
 

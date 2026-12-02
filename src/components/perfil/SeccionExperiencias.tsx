@@ -44,6 +44,8 @@ interface EmpresaMin {
     nombre_comercial: string;
     logo_url?: string | null;
     estatus_verificacion?: string;
+    /** RN-GEN-05: false si la empresa ya no se muestra. */
+    disponible?: boolean;
 }
 
 interface ConfirmacionItem {
@@ -83,12 +85,21 @@ interface SeccionExperienciasProps {
     experienciasIniciales: ExperienciaItem[];
     estadiasJobyIniciales?: EstadiaAcreditadaItem[];
     empresasDisponibles?: EmpresaMin[];
+    /** DEC-085: con el interruptor de testimonios apagado no se ofrece «Evaluar Empresa». */
+    testimoniosDisponibles?: boolean;
+    /** Con la comunidad apagada (RN-GEN-01) no aparece «Presumir en Muro»; «Retirar del Muro» sigue para lo ya compartido. */
+    comunidadDisponible?: boolean;
+    /** DEC-090: con las acreditaciones apagadas no aparecen «Insignias y Estadías Verificadas» ni la etiqueta «Declarada». */
+    acreditacionesDisponibles?: boolean;
 }
 
 export function SeccionExperiencias({
     experienciasIniciales,
     estadiasJobyIniciales = [],
     empresasDisponibles = [],
+    testimoniosDisponibles = false,
+    comunidadDisponible = false,
+    acreditacionesDisponibles = false,
 }: SeccionExperienciasProps) {
     // Estado derivado del prop: se sincroniza al recibir nuevas referencias tras revalidación.
     const [experienciasExternas, setExperienciasExternas] = useDerivedState(
@@ -254,7 +265,7 @@ export function SeccionExperiencias({
             )}
 
             {/* ====== INSIGNIAS Y ESTADÍAS VERIFICADAS ====== */}
-            <JobySection
+            {acreditacionesDisponibles && <JobySection
                 variant="default"
                 title="Insignias y Estadías Verificadas"
                 description="Acreditaciones oficiales respaldadas por empresas que te contrataron o aceptaron en estadías a través de Joby."
@@ -275,7 +286,7 @@ export function SeccionExperiencias({
                         tone="primary"
                         icon={<ShieldCheck className="size-7" />}
                         title="Aún no tienes estadías o prácticas registradas en Joby"
-                        description="Cuando una empresa acepte tu postulación a una estadía en Joby, aparecerá automáticamente en este panel para que la empresa valide tus competencias y emita tu insignia oficial."
+                        description="Registra tu estadía o empleo en tu experiencia y pide a la empresa que la confirme."
                     />
                 ) : (
                     <div className="space-y-4">
@@ -507,32 +518,38 @@ export function SeccionExperiencias({
                                     {esConfirmada && (
                                         <div className="pt-3 border-t border-border/60 flex flex-wrap items-center justify-between gap-2">
                                             <div className="flex items-center gap-2 flex-wrap">
-                                                <JobyButton
-                                                    variant={estadia.compartidaEnMuro ? "soft" : "primary"}
-                                                    size="sm"
-                                                    loading={esCargandoMuro}
-                                                    onClick={() => handleCompartirEnMuro(estadia.id)}
-                                                    leftIcon={
-                                                        <Share2 className="size-3.5" />
-                                                    }
-                                                >
-                                                    {estadia.compartidaEnMuro
-                                                        ? "En el Muro"
-                                                        : "Presumir en Muro 🌟"}
-                                                </JobyButton>
+                                                {/* RN-GEN-05: no se presume una estadía con una empresa que ya no se muestra */}
+                                                {estadia.empresa.disponible && comunidadDisponible && (
+                                                    <JobyButton
+                                                        variant={estadia.compartidaEnMuro ? "soft" : "primary"}
+                                                        size="sm"
+                                                        loading={esCargandoMuro}
+                                                        onClick={() => handleCompartirEnMuro(estadia.id)}
+                                                        leftIcon={
+                                                            <Share2 className="size-3.5" />
+                                                        }
+                                                    >
+                                                        {estadia.compartidaEnMuro
+                                                            ? "En el Muro"
+                                                            : "Presumir en Muro 🌟"}
+                                                    </JobyButton>
+                                                )}
 
-                                                <JobyButton
-                                                    variant="outline"
-                                                    size="sm"
-                                                    onClick={() => {
-                                                        setEstadiaParaTestimonio(estadia);
-                                                        setExperienciaParaTestimonio(estadia as unknown as ExperienciaItem);
-                                                    }}
-                                                >
-                                                    Evaluar Empresa
-                                                </JobyButton>
+                                                {estadia.empresa.disponible && testimoniosDisponibles && (
+                                                    <JobyButton
+                                                        variant="outline"
+                                                        size="sm"
+                                                        onClick={() => {
+                                                            setEstadiaParaTestimonio(estadia);
+                                                            setExperienciaParaTestimonio(estadia as unknown as ExperienciaItem);
+                                                        }}
+                                                    >
+                                                        Evaluar Empresa
+                                                    </JobyButton>
+                                                )}
                                             </div>
 
+                                            {/* Retirar lo ya compartido sigue aunque la comunidad esté apagada */}
                                             {estadia.compartidaEnMuro && (
                                                 <JobyButton
                                                     variant="ghost"
@@ -552,7 +569,7 @@ export function SeccionExperiencias({
                         })}
                     </div>
                 )}
-            </JobySection>
+            </JobySection>}
 
             {/* ====== TRAYECTORIA LABORAL ====== */}
             <JobySection
@@ -640,7 +657,7 @@ export function SeccionExperiencias({
                                                     <span suppressHydrationWarning>
                                                         {fInicio} - {fFin || "—"}
                                                     </span>
-                                                    {exp.estatusConfirmacion === "DECLARADA" && (
+                                                    {acreditacionesDisponibles && exp.estatusConfirmacion === "DECLARADA" && (
                                                         <JobyBadge tone="amber" size="xs">
                                                             Declarada
                                                         </JobyBadge>
@@ -745,7 +762,7 @@ export function SeccionExperiencias({
             )}
 
             {/* Compartir insignia */}
-            {estadiaParaCompartir && (
+            {estadiaParaCompartir && comunidadDisponible && (
                     <ModalCompartirInsignia
                         isOpen={!!estadiaParaCompartir}
                         onClose={() => setEstadiaParaCompartir(null)}

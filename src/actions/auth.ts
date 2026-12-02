@@ -1,54 +1,85 @@
 "use server"
 import { cookies } from "next/headers"
 import { prisma } from "@/lib/prisma"
-import bcrypt from "bcryptjs"
 import { createSession } from "@/lib/session"
 import { redirect } from "next/navigation"
 import { sendEmail } from "@/lib/mail"
-import { leerIntencionPostular } from "@/lib/intentPostulacion"
-import { esRutaInternaPermitida } from "@/lib/intentPostulacion"
-import { eliminarCuentaNoVerificada } from "@/lib/postulaciones/cascadasCuenta"
-import { ErrorProcesoSeleccion } from "@/lib/postulaciones/transaccion"
+import {
+  crearIntencionPostular, esRutaInternaPermitida, intencionEsDe, leerIntencionPostular, limpiarIntencionPostular,
+  type PostularIntentPayload,
+} from "@/lib/intentPostulacion"
+import { destinoTrasVerificar } from "@/lib/postulaciones/regresoAVacante"
+import { formatearInstante } from "@/lib/fechasChetumal"
+import { CORREO_REACTIVACION_BAJA } from "@/lib/cuentas/baja"
+import { normalizarCorreo } from "@/lib/registro/esquemas"
+import { comprobarCredenciales } from "@/lib/auth/credenciales"
+import { ipDeLaPeticion } from "@/lib/auth/conexion"
+import { borrarAccesoPendiente, establecerAccesoPendiente, obtenerRegistroPendiente } from "@/lib/registro/accesoPendiente"
+import { comprobarCodigo, reenviarCodigo } from "@/lib/registro/codigoVerificacion"
+import { AVISO_INICIA_SESION_PARA_VERIFICAR, rutaPantallaCodigo } from "@/lib/registro/registroPendiente"
+import { AVISO_ADMIN_SIN_CONTRASENA, AVISO_CUENTA_DESACTIVADA } from "@/lib/auth/estadoCuenta"
 
+// RN-CTA-08: cada rol entra por su acceso. Si falta el tipo es "estudiante", como hoy; cualquier otro
+// valor se rechaza (HZ-84).
+const TIPOS_DE_ACCESO = ["estudiante", "empresa", "admin"] as const
+type TipoAcceso = (typeof TIPOS_DE_ACCESO)[number]
+const ROL_DEL_ACCESO = { estudiante: "ESTUDIANTE", empresa: "EMPRESA", admin: "ADMIN" } as const
+
+// DEC-075: estos avisos solo salen con la contraseña correcta.
+const AVISO_ACCESO_EQUIVOCADO: Record<TipoAcceso, string> = {
+  admin: "Este correo no tiene permisos de administrador.",
+  empresa: "Este correo no está registrado como empresa. ¿Intentaste iniciar sesión como estudiante?",
+  estudiante: "Este correo no está registrado como estudiante. ¿Intentaste iniciar sesión como empresa?",
+}
+
+function esTipoDeAcceso(valor: string): valor is TipoAcceso {
+  return (TIPOS_DE_ACCESO as readonly string[]).includes(valor)
+}
+
+/**
+ * RN-CTA-16 (HZ-134): al entrar con una cuenta activa, la vacante guardada solo sirve al estudiante que inicia sesión
+ * desde una vacante (el formulario trae su `redirect`), como en el registro, y si no es de otra cuenta. Entrar desde la
+ * portada o el menú la descarta: quien cerró el aviso de postular sin entrar ya no vuelve a esa vacante sin pedirlo.
+ */
+async function vacanteGuardadaDelInicio(
+  usuario: { id: number; rol: string },
+  redirectUrl: string,
+): Promise<PostularIntentPayload | null> {
+  const intent = await leerIntencionPostular()
+  const vieneDeVacante = usuario.rol === "ESTUDIANTE" && esRutaInternaPermitida(redirectUrl)
+  if (vieneDeVacante && intencionEsDe(intent, usuario.id) && esRutaInternaPermitida(intent.redirect)) return intent
+  if (intent) await limpiarIntencionPostular()
+  return null
+}
 
 export async function loginAction(formData: FormData) {
-  const email = formData.get("email") as string
+  const email = normalizarCorreo((formData.get("email") as string) || "")
   const password = formData.get("password") as string
   const tipo = (formData.get("tipo") as string) || "estudiante"
   const redirectUrl = (formData.get("redirect") as string) || ""
 
   if (!email || !password) return { error: "Por favor, llena todos los campos." }
+  if (!esTipoDeAcceso(tipo)) return { error: "Acceso no válido." }
 
   try {
-    const user = await prisma.user.findUnique({
-      where: { correo: email },
-      include: { estudiante: true, empresa: true }
-    })
+    // RN-CTA-18: primero el límite de intentos y la contraseña; el rol, después (DEC-075)
+    const credenciales = await comprobarCredenciales(email, password, await ipDeLaPeticion())
+    if (!credenciales.ok) return { error: credenciales.error }
+    const user = credenciales.usuario
 
-    if (!user) return { error: "Credenciales incorrectas." }
+    // RN-CTA-10/RN-CTA-11: una cuenta desactivada no entra. Como el aviso de acceso, solo sale con la
+    // contraseña correcta, así que no revela qué correos existen.
+    if (user.estadoCuenta === "DESACTIVADA") return { error: AVISO_CUENTA_DESACTIVADA }
 
-    // Validar que el rol coincida con el tipo de login seleccionado
-    if (tipo === "admin" && user.rol !== "ADMIN") {
-      return { error: "Este correo no tiene permisos de administrador." }
-    }
-    if (tipo === "empresa" && user.rol !== "EMPRESA") {
-      return { error: "Este correo no está registrado como empresa. ¿Intentaste iniciar sesión como estudiante?" }
-    }
-    if (tipo === "estudiante" && user.rol !== "ESTUDIANTE") {
-      return { error: "Este correo no está registrado como estudiante. ¿Intentaste iniciar sesión como empresa?" }
-    }
+    if (user.rol !== ROL_DEL_ACCESO[tipo]) return { error: AVISO_ACCESO_EQUIVOCADO[tipo] }
 
-    const passwordMatch = await bcrypt.compare(password, user.password_hash)
-    if (!passwordMatch) return { error: "Credenciales incorrectas." }
+    // RN-ADM-02 (DEC-048): un admin nuevo entra hasta que crea su contraseña con el enlace del correo
+    if (user.rol === "ADMIN" && user.estadoCuenta === "PENDIENTE") return { error: AVISO_ADMIN_SIN_CONTRASENA }
 
-    // Interceptar si la cuenta está suspendida por eliminación
-    if (user.deletedAt) {
+    // Baja solicitada: ofrece reactivarla durante sus 15 días (RN-CTA-19)
+    if (user.estadoCuenta === "BAJA_SOLICITADA") {
       const scheduledDate = user.scheduledDeletionAt ? new Date(user.scheduledDeletionAt) : new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
-      const fechaLimite = scheduledDate.toLocaleDateString("es-MX", {
-        day: "numeric",
-        month: "long",
-        year: "numeric"
-      });
+      const fechaLimite = formatearInstante(scheduledDate, "larga");
 
       return {
         suspended: true,
@@ -57,49 +88,29 @@ export async function loginAction(formData: FormData) {
       }
     }
 
-    // Edge Case: Limbo de Usuario (Estudiante o Empresa no verificados)
-    if ((user.rol === "ESTUDIANTE" || user.rol === "EMPRESA") && !user.verifiedAt) {
-      // Validación de expiración universal:
-      // Si otpExpiresAt ya pasó, limpiamos otpCode, otpExpiresAt, intentos y último reenvío
-      if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            otpCode: null,
-            otpExpiresAt: null,
-            intentos_reenvio: 0,
-            ultimo_reenvio_at: null
-          }
-        })
-      }
+    // Cuenta sin verificar: la contraseña correcta da acceso a su pantalla del código desde este
+    // navegador (HZ-93). El código y la espera de reenvío no se tocan (RN-CTA-04, HZ-06).
+    if ((user.rol === "ESTUDIANTE" || user.rol === "EMPRESA") && user.estadoCuenta === "PENDIENTE") {
+      await establecerAccesoPendiente(user)
 
-      // Establecer o renovar cookie registro_pendiente
-      const cookieStore = await cookies()
-      cookieStore.set("registro_pendiente", user.correo, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        maxAge: 15 * 60,
-        sameSite: "lax",
-        path: "/",
-      })
-
-      // Priorizar intent de postulación sobre el redirect explícito
-      const intent = await leerIntencionPostular();
-      const destino = intent?.redirect && esRutaInternaPermitida(intent.redirect)
+      // RN-CTA-16: la cuenta sin verificar sigue su registro y conserva la vacante con la que se registró aunque entre
+      // sin `redirect` (el acceso a la pantalla del código dura 15 minutos y el correo del código lleva al login sin él)
+      const intent = await leerIntencionPostular()
+      const destino = intencionEsDe(intent, user.id) && esRutaInternaPermitida(intent.redirect)
         ? intent.redirect
-        : (esRutaInternaPermitida(redirectUrl) ? redirectUrl : "");
+        : (esRutaInternaPermitida(redirectUrl) ? redirectUrl : "")
 
-      const redirectSuffix = destino ? `&redirect=${encodeURIComponent(destino)}` : ""
-      return { redirect: `/verificar-correo?email=${encodeURIComponent(user.correo)}${redirectSuffix}` }
+      return { redirect: rutaPantallaCodigo({ redirect: destino || undefined }) }
     }
 
     // Creamos la cookie de sesión
-    await createSession(user.id)
+    await createSession(user.id, user.sesionVersion)
 
-    // Si el usuario tenía un intent de postulación, redirigir a la vacante
-    const intent = await leerIntencionPostular();
-    if (intent && esRutaInternaPermitida(intent.redirect) && user.rol === "ESTUDIANTE") {
-      return { success: true, rol: user.rol, redirect: intent.redirect };
+    // RN-CTA-16: si entró desde la vacante guardada, vuelve directo a ella y la vacante pasa a ser de su cuenta
+    const intent = await vacanteGuardadaDelInicio(user, redirectUrl)
+    if (intent) {
+      if (intent.usuarioId === undefined) await crearIntencionPostular({ ...intent, usuarioId: user.id })
+      return { success: true, rol: user.rol, redirect: intent.redirect }
     }
 
     return { success: true, rol: user.rol }
@@ -110,75 +121,63 @@ export async function loginAction(formData: FormData) {
   }
 }
 
+// RN-CTA-16: al cerrar sesión también se borra la vacante guardada, para que no le toque a quien use
+// el navegador después.
 export async function logoutAction() {
   const cookieStore = await cookies()
   cookieStore.delete("session")
+  await limpiarIntencionPostular()
   redirect("/login")
 }
 
 export async function logoutAdminAction() {
   const cookieStore = await cookies()
   cookieStore.delete("session")
+  await limpiarIntencionPostular()
   redirect("/admin/login")
 }
 
 export async function mobileLogoutAction() {
   const cookieStore = await cookies()
   cookieStore.delete("session")
+  await limpiarIntencionPostular()
   redirect("/m/login")
 }
 
 
 // -----------------------------------------------------------------------------
-// VERIFICAR OTP
+// PANTALLA DEL CÓDIGO (HZ-93, HZ-94, HZ-95)
 // -----------------------------------------------------------------------------
-export async function verificarOTPAction(email: string, otpOriginal: string) {
+// Estas acciones no reciben el correo: lo toman del acceso al registro pendiente (cookie firmada o
+// sesión). Sin acceso, piden iniciar sesión.
+const SIN_ACCESO = { error: AVISO_INICIA_SESION_PARA_VERIFICAR, sinAcceso: true } as const
+
+export async function verificarOTPAction(codigo: string) {
   try {
-    const user = await prisma.user.findUnique({ where: { correo: email } })
-    if (!user) return { error: "Usuario no encontrado" }
+    const user = await obtenerRegistroPendiente()
+    if (!user) return SIN_ACCESO
 
-    if (user.verifiedAt) return { error: "Este correo ya está verificado." }
-
-    if (!user.otpCode || user.otpCode !== otpOriginal) {
-      return { error: "El código es incorrecto." }
+    // RN-CTA-04: 5 intentos fallidos por código
+    const resultado = await comprobarCodigo(user, String(codigo ?? "").trim())
+    if (!resultado.ok) {
+      return { error: resultado.error, agotado: resultado.agotado, incorrecto: resultado.incorrecto }
     }
-
-    if (!user.otpExpiresAt || new Date() > user.otpExpiresAt) {
-      // Eliminar el token expirado de la base de datos
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          otpCode: null,
-          otpExpiresAt: null
-        }
-      })
-      return { error: "El código ha expirado. Solicita uno nuevo." }
-    }
-
-    // Verificado con éxito
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        verifiedAt: new Date(),
-        otpCode: null,
-        otpExpiresAt: null,
-        intentos_reenvio: 0,
-        ultimo_reenvio_at: null
-      }
-    })
 
     // Eliminar la cookie registro_pendiente
-    const cookieStore = await cookies()
-    cookieStore.delete("registro_pendiente")
+    await borrarAccesoPendiente()
 
     // Iniciar Sesión automáticamente
-    await createSession(user.id)
+    await createSession(user.id, user.sesionVersion)
 
-    // Si el usuario tenía un intent de postulación, redirigir a la vacante
-    const intent = await leerIntencionPostular();
-    const redirect = intent && esRutaInternaPermitida(intent.redirect) && user.rol === "ESTUDIANTE"
-      ? intent.redirect
-      : null;
+    // RN-CTA-16 (DEC-008): con una vacante guardada, el estudiante va a completar su perfil y Joby lo
+    // regresa a la vacante al terminar; si su perfil ya tiene lo necesario, va directo a ella. La cuenta
+    // ya quedó verificada y con sesión: si esto falla, se sigue al inicio en vez de responder con error.
+    const redirect = user.rol === "ESTUDIANTE"
+      ? await destinoTrasVerificar(user.id).catch((error) => {
+        console.error("Error al decidir el destino después de verificar:", error)
+        return null
+      })
+      : null
 
     return { success: true, rol: user.rol, redirect }
   } catch (error) {
@@ -187,87 +186,17 @@ export async function verificarOTPAction(email: string, otpOriginal: string) {
   }
 }
 
-// -----------------------------------------------------------------------------
-// REENVIAR OTP
-// -----------------------------------------------------------------------------
-function getCooldownDuration(attempts: number): number {
-  switch (attempts) {
-    case 0: return 60 * 1000      // 1 minuto
-    case 1: return 5 * 60 * 1000  // 5 minutos
-    case 2: return 15 * 60 * 1000 // 15 minutos
-    case 3: return 60 * 60 * 1000 // 1 hora
-    default: return -1            // Bloqueado por completo
-  }
-}
-
-export async function reenviarOTPAction(email: string) {
+export async function reenviarOTPAction() {
   try {
-    const user = await prisma.user.findUnique({ where: { correo: email } })
-    if (!user) return { error: "Usuario no encontrado" }
-    if (user.verifiedAt) return { error: "Usuario ya está verificado." }
+    const user = await obtenerRegistroPendiente()
+    if (!user) return SIN_ACCESO
 
-    // Validación de Cooldown Progresiva
-    if (user.ultimo_reenvio_at) {
-      const msSinceLastSend = Date.now() - user.ultimo_reenvio_at.getTime()
-      const attempts = user.intentos_reenvio
-      const cooldownMs = getCooldownDuration(attempts)
-      
-      if (cooldownMs === -1) {
-        return { 
-          error: "Has excedido el número máximo de reenvíos de código de seguridad. Tu solicitud ha sido bloqueada por seguridad." 
-        }
-      }
-      
-      if (msSinceLastSend < cooldownMs) {
-        const secondsLeft = Math.ceil((cooldownMs - msSinceLastSend) / 1000)
-        return { 
-          error: `Debes esperar ${secondsLeft} segundos antes de solicitar otro código.`, 
-          tiempo_restante: secondsLeft 
-        }
-      }
+    const resultado = await reenviarCodigo(user)
+    // Renovar la cookie del navegador que pidió el código
+    await establecerAccesoPendiente(user)
+    if (!resultado.ok) {
+      return { error: resultado.error, tiempo_restante: resultado.tiempo_restante, bloqueado: resultado.bloqueado }
     }
-
-    // Generar código de 6 dígitos
-    const newOtp = Math.floor(100000 + Math.random() * 900000).toString()
-    // Expira en 15 mins
-    const expires = new Date(Date.now() + 15 * 60 * 1000)
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        otpCode: newOtp,
-        otpExpiresAt: expires,
-        ultimo_reenvio_at: new Date(),
-        intentos_reenvio: { increment: 1 }
-      }
-    })
-
-    // Renovar la cookie registro_pendiente para el navegador actual
-    const cookieStore = await cookies()
-    cookieStore.set("registro_pendiente", email, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 15 * 60,
-      sameSite: "lax",
-      path: "/",
-    })
-
-    // Mandar mail con Resend y botón de enlace directo para navegación cruzada
-    const resMail = await sendEmail({
-      to: email,
-      subject: 'Tu nuevo código de verificación - Joby',
-      title: 'Verifica tu identidad',
-      message: `Detectamos un intento de registro o acceso a tu cuenta. Para continuar de forma segura, por favor ingresa este código de 6 dígitos:\n\n${newOtp}\n\nEste código expira automáticamente en 15 minutos.`,
-      buttonText: "Ir a verificar mi cuenta",
-      buttonUrl: `${process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000'))}/verificar-correo?email=${encodeURIComponent(email)}`,
-      type: "SUCCESS"
-    });
-
-    if (!resMail.success) {
-      console.error("Resend Error Reenviar OTP:", resMail.error)
-      return { error: `No se pudo enviar el correo: ${resMail.error}` }
-    }
-
     return { success: true }
   } catch (error) {
     console.error("Error reenviando OTP:", error)
@@ -276,71 +205,48 @@ export async function reenviarOTPAction(email: string) {
 }
 
 // -----------------------------------------------------------------------------
-// ESTABLECER COOKIE DE REGISTRO PENDIENTE (SEGURO PARA NAVEGACIÓN CRUZADA)
-// -----------------------------------------------------------------------------
-export async function establecerCookieRegistroPendienteAction(email: string) {
-  try {
-    const user = await prisma.user.findUnique({ where: { correo: email } })
-    if (!user || user.verifiedAt) {
-      return { error: "Usuario inválido o ya verificado" }
-    }
-
-    const cookieStore = await cookies()
-    cookieStore.set("registro_pendiente", email, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 15 * 60, // 15 minutos en segundos
-      sameSite: "lax",
-      path: "/",
-    })
-    return { success: true }
-  } catch (error) {
-    console.error("Error setting pending cookie:", error)
-    return { error: "Error interno de servidor" }
-  }
-}
-
-// -----------------------------------------------------------------------------
 // REACTIVAR CUENTA SUSPENDIDA
 // -----------------------------------------------------------------------------
 export async function reactivarCuentaAction(formData: FormData) {
-  const email = formData.get("email") as string
+  const email = normalizarCorreo((formData.get("email") as string) || "")
   const password = formData.get("password") as string
 
   if (!email || !password) return { error: "Por favor, ingresa tus credenciales." }
 
   try {
-    const user = await prisma.user.findUnique({
-      where: { correo: email }
-    })
+    // RN-CTA-18: el mismo límite y el mismo mensaje que el login, sin revelar si el correo existe
+    const credenciales = await comprobarCredenciales(email, password, await ipDeLaPeticion())
+    if (!credenciales.ok) return { error: credenciales.error }
+    const user = credenciales.usuario
 
-    if (!user) return { error: "Usuario no encontrado." }
+    // Solo se reactiva una baja solicitada; una cuenta que desactivó la escuela la reactiva la escuela
+    if (user.estadoCuenta === "DESACTIVADA") return { error: AVISO_CUENTA_DESACTIVADA }
+    if (user.estadoCuenta !== "BAJA_SOLICITADA") return { error: "Esta cuenta no está suspendida." }
 
-    const passwordMatch = await bcrypt.compare(password, user.password_hash)
-    if (!passwordMatch) return { error: "Credenciales incorrectas." }
-
-    if (!user.deletedAt) return { error: "Esta cuenta no está suspendida." }
-
-    // Reactivar: limpiar campos de eliminación
-    await prisma.user.update({
-      where: { id: user.id },
+    // Reactivar: limpiar campos de eliminación (DEC-014: vuelve a estar activa)
+    const reactivada = await prisma.user.updateMany({
+      where: { id: user.id, estadoCuenta: "BAJA_SOLICITADA" },
       data: {
         deletedAt: null,
-        scheduledDeletionAt: null
+        scheduledDeletionAt: null,
+        estadoCuenta: "ACTIVA",
+        estadoCuentaAt: new Date(),
       }
     })
+    if (reactivada.count !== 1) return { error: "Tu cuenta cambió. Vuelve a intentarlo." }
 
     // Enviar correo de confirmación de reactivación
     await sendEmail({
       to: user.correo,
       subject: "Tu cuenta de Bolsa Educativa ha sido reactivada - Joby",
       title: "¡Cuenta Reactivada con Éxito!",
-      message: `Hola,\n\nTe informamos que tu cuenta en la Bolsa Educativa Joby ha sido reactivada con éxito.\n\nYa puedes acceder normalmente a la plataforma. Por favor toma en cuenta que tus postulaciones anteriores fueron eliminadas permanentemente y deberás volver a postularte a las vacantes de tu interés.\n\n¡Bienvenido de nuevo!`,
+      // RN-CTA-19: lo cancelado por la baja sigue cancelado
+      message: CORREO_REACTIVACION_BAJA,
       type: "SUCCESS"
     })
 
     // Iniciar sesión creando cookie
-    await createSession(user.id)
+    await createSession(user.id, user.sesionVersion)
     return { success: true, rol: user.rol }
   } catch (error) {
     console.error("Error al reactivar cuenta:", error)
@@ -348,54 +254,17 @@ export async function reactivarCuentaAction(formData: FormData) {
   }
 }
 
-// -----------------------------------------------------------------------------
-// CANCELAR REGISTRO PENDIENTE (ELIMINAR USUARIO EN LIMBO)
-// -----------------------------------------------------------------------------
-export async function cancelarRegistroPendienteAction(email: string) {
+// "Modificar correo": regresa al formulario sin borrar el registro anterior (RN-CTA-06). Ese registro
+// se queda hasta que su código venza (DEC-074) o hasta la limpieza de los 7 días (RN-CTA-05). El rol sale
+// del acceso, no de un correo que mande el navegador (HZ-94).
+export async function prepararModificacionCorreoAction() {
   try {
-    const user = await prisma.user.findUnique({
-      where: { correo: email },
-      select: { id: true, verifiedAt: true, rol: true }
-    })
-
-    if (!user) {
-      return { success: true }
-    }
-
-    if (user.verifiedAt) {
-      return { error: "No se puede cancelar un registro ya verificado" }
-    }
-
-    // 1. Eliminar el usuario (por onDelete: Cascade, se borra Estudiante/Empresa)
-    if (!await eliminarCuentaNoVerificada(user.id)) {
-      return { error: "El registro cambió o ya fue verificado. Vuelve a intentarlo." }
-    }
-
-    // 2. Borrar la cookie del navegador actual
-    const cookieStore = await cookies()
-    cookieStore.delete("registro_pendiente")
-
-    return { success: true, rol: user.rol }
-  } catch (error) {
-    console.error("Error al cancelar registro:", error)
-    if (error instanceof ErrorProcesoSeleccion) return { error: error.message }
-    return { error: "Error al cancelar el registro en el servidor" }
-  }
-}
-
-// Acción para preparar la modificación de correo sin eliminar el usuario
-export async function prepararModificacionCorreoAction(email: string) {
-  try {
-    const user = await prisma.user.findUnique({
-      where: { correo: email },
-      select: { rol: true }
-    })
+    const user = await obtenerRegistroPendiente()
 
     // Borrar la cookie para que el middleware permita acceder a /registro
-    const cookieStore = await cookies()
-    cookieStore.delete("registro_pendiente")
+    await borrarAccesoPendiente()
 
-    return { success: true, rol: user?.rol || "ESTUDIANTE" }
+    return { success: true, rol: user?.rol === "EMPRESA" ? "EMPRESA" : "ESTUDIANTE" }
   } catch (error) {
     console.error("Error al preparar modificacion de correo:", error)
     return { error: "Error en el servidor al preparar la modificación" }

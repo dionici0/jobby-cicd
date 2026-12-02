@@ -172,7 +172,7 @@ export function BandejaConfirmacionesExperiencias({
                         Acreditación de Estadías e Insignias
                     </h1>
                     <p className="text-xs sm:text-sm text-teal-100/90 max-w-2xl leading-relaxed">
-                        Revisa a los alumnos aceptados en tu empresa. Con un clic puedes validar sus competencias demostradas, otorgar su calificación y firmar su insignia oficial verificada por Joby.
+                        Revisa las estadías y empleos que los estudiantes registraron en tu empresa. Con un clic puedes validar sus competencias demostradas, otorgar su calificación y firmar su insignia oficial verificada por Joby.
                     </p>
                 </div>
             </div>
@@ -247,7 +247,7 @@ export function BandejaConfirmacionesExperiencias({
                                 Todas las estadías están acreditadas
                             </h3>
                             <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                                No tienes alumnos o estadías pendientes de acreditación en este momento. Cuando aceptes a un estudiante en una vacante o finalice su periodo, aparecerá automáticamente aquí.
+                                No tienes estadías pendientes de acreditación en este momento. Cuando un estudiante registre una estadía o un empleo en tu empresa y te pida confirmarlo, aparecerá aquí.
                             </p>
                         </div>
                     ) : (
@@ -283,9 +283,11 @@ export function BandejaConfirmacionesExperiencias({
                                                         <GraduationCap className="w-3.5 h-3.5" />
                                                         {est.carrera?.nombre || "UT Chetumal"}
                                                     </p>
-                                                    <span className="text-[11px] text-gray-400">
-                                                        Matrícula: {est.matricula}
-                                                    </span>
+                                                    {est.matricula && (
+                                                        <span className="text-[11px] text-gray-400">
+                                                            Matrícula: {est.matricula}
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
 

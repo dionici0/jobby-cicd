@@ -1,4 +1,5 @@
 export const DOMINIO_INSTITUCIONAL = "@utchetumal.edu.mx";
+export const MENSAJE_CORREO_NO_INSTITUCIONAL = "Debes usar tu correo institucional @utchetumal.edu.mx.";
 
 export type ResultadoCorreoInstitucional =
     | { ok: true; correoNormalizado: string }
@@ -13,7 +14,7 @@ export function validarCorreoInstitucional(correo: unknown): ResultadoCorreoInst
         return { ok: false, mensaje: "Ingresa tu correo institucional." };
     }
     if (!limpio.endsWith(DOMINIO_INSTITUCIONAL)) {
-        return { ok: false, mensaje: "Debes usar tu correo institucional @utchetumal.edu.mx." };
+        return { ok: false, mensaje: MENSAJE_CORREO_NO_INSTITUCIONAL };
     }
     if (limpio.includes(" ")) {
         return { ok: false, mensaje: "El correo no debe contener espacios." };

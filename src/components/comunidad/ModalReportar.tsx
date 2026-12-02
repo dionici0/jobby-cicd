@@ -68,13 +68,11 @@ export default function ModalReportar({
         e.preventDefault();
         setEnviando(true);
 
-        const claveDeduplicacion = `rep_${tipoDestino}_${targetId}_${Date.now()}`;
         const res = await crearReporteAction({
             tipoDestino,
             targetId,
             tipo,
             motivo: motivo.trim() || null,
-            claveDeduplicacion,
         });
 
         setEnviando(false);

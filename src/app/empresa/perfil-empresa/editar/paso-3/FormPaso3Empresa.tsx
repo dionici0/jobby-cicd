@@ -34,6 +34,11 @@ const paso3EmpresaSchema = z.object({
 
 type FormValues = z.infer<typeof paso3EmpresaSchema>;
 
+// DEC-017: la aprobada no deja vacía su descripción (el servidor también lo revisa)
+const paso3AprobadaSchema = paso3EmpresaSchema.extend({
+    descripcion: z.string().trim().min(1, "Tu empresa está verificada: la descripción no puede quedar vacía.").max(1000, "Máximo 1000 caracteres"),
+});
+
 interface FormPaso3Props {
     valoresIniciales: FormValues;
     empresa: {
@@ -45,16 +50,18 @@ interface FormPaso3Props {
         razon_social?: string | null;
     };
     fotosActuales: string[];
+    /** RN-EMP-11 (DEC-017, DEC-070): la aprobada reemplaza logo, descripción y fotos, pero no los quita. */
+    perfilCompleto?: boolean;
 }
 
-export default function FormPaso3Empresa({ valoresIniciales, empresa, fotosActuales }: FormPaso3Props) {
+export default function FormPaso3Empresa({ valoresIniciales, empresa, fotosActuales, perfilCompleto = false }: FormPaso3Props) {
     const router = useRouter();
     const [fotos, setFotos] = useState<string[]>(fotosActuales);
     const [subiendoFoto, setSubiendoFoto] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const { register, handleSubmit, watch, formState: { errors, isSubmitting } } = useForm<FormValues>({
-        resolver: zodResolver(paso3EmpresaSchema),
+        resolver: zodResolver(perfilCompleto ? paso3AprobadaSchema : paso3EmpresaSchema),
         defaultValues: valoresIniciales,
     });
 
@@ -165,7 +172,7 @@ export default function FormPaso3Empresa({ valoresIniciales, empresa, fotosActua
 
                         {/* Logo Upload */}
                         <div className="flex flex-col sm:flex-row items-center gap-6 pt-4 border-t border-violet-100/50">
-                            <AvatarEmpresa logoActualUrl={empresa.logo_url} iniciales={empresa.nombre_comercial.charAt(0)} />
+                            <AvatarEmpresa logoActualUrl={empresa.logo_url} iniciales={empresa.nombre_comercial.charAt(0)} puedeQuitar={!perfilCompleto} />
                             <div className="flex-1 text-center sm:text-left">
                                 <h4 className="font-bold text-gray-800">Logo de la Empresa</h4>
                                 <p className="text-xs text-gray-500 mt-1 max-w-sm">
@@ -184,7 +191,7 @@ export default function FormPaso3Empresa({ valoresIniciales, empresa, fotosActua
                 </h3>
 
                 <div className="space-y-1.5">
-                    <label className="text-sm font-medium text-gray-700">Descripción <span className="text-amber-500 text-xs">(necesaria para completar perfil)</span></label>
+                    <label className="text-sm font-medium text-gray-700">Descripción <span className="text-amber-500 text-xs">{perfilCompleto ? "(obligatoria)" : "(necesaria para completar perfil)"}</span></label>
                     <textarea
                         {...register("descripcion")}
                         className={cn(
@@ -270,15 +277,15 @@ export default function FormPaso3Empresa({ valoresIniciales, empresa, fotosActua
                         {(fotos || []).map((url, idx) => (
                             <div key={idx} className="relative group aspect-video rounded-xl overflow-hidden border border-gray-200 shadow-sm">
                                 <img src={url} alt={`Foto ${idx + 1}`} className="w-full h-full object-cover" />
-                                {/* Botón X para eliminar */}
-                                <button
+                                {/* Botón X para eliminar; la aprobada conserva al menos una foto (DEC-070) */}
+                                {!(perfilCompleto && fotos.length <= 1) && <button
                                     type="button"
                                     onClick={() => handleEliminarFoto(url)}
                                     className="absolute top-1.5 right-1.5 w-7 h-7 bg-black/60 hover:bg-red-600 text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all shadow-md"
                                     title="Eliminar esta foto"
                                 >
                                     <X className="w-4 h-4" />
-                                </button>
+                                </button>}
                             </div>
                         ))}
                     </div>
@@ -313,6 +320,10 @@ export default function FormPaso3Empresa({ valoresIniciales, empresa, fotosActua
                             disabled={subiendoFoto}
                         />
                     </label>
+                )}
+
+                {perfilCompleto && fotos.length === 1 && (
+                    <p className="text-xs text-gray-500">Siempre debe quedar al menos una foto: sube la nueva antes de quitar la última.</p>
                 )}
 
                 {fotos.length >= 5 && (

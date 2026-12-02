@@ -11,6 +11,7 @@ import {
     JobyEmptyState,
     JobyConfirmDialog,
 } from "@/components/joby";
+import { formatearFechaGuardada } from "@/lib/fechasChetumal";
 
 type Experiencia = {
     id: number;
@@ -64,13 +65,9 @@ export default function ListaExperiencias({
         });
     };
 
+    // Inicio y fin son fechas de calendario: se muestran con su fecha guardada (RN-GEN-04).
     const formatearFecha = (fecha: Date | string | null) =>
-        fecha
-            ? new Date(fecha).toLocaleDateString("es-MX", {
-                  month: "short",
-                  year: "numeric",
-              })
-            : null;
+        fecha ? formatearFechaGuardada(fecha, "mesAnio") : null;
 
     return (
         <div className="space-y-5">

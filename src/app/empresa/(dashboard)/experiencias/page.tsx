@@ -1,17 +1,19 @@
-import { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { obtenerSolicitudesValidacionEmpresaAction } from "@/actions/experiencias/confirmacion";
 import { BandejaConfirmacionesExperiencias } from "@/components/empresa/BandejaConfirmacionesExperiencias";
+import { estaEncendido, metadatosSiEncendido } from "@/lib/interruptores";
 
-export const metadata: Metadata = {
+export const generateMetadata = metadatosSiEncendido("acreditaciones", {
     title: "Validación de Experiencias | Joby UTCH",
     description: "Revisión y acreditación oficial de prácticas y estadías profesionales desempeñadas por estudiantes de la UT Chetumal.",
-};
+});
 
 export const dynamic = "force-dynamic";
 
 export default async function EmpresaExperienciasPage() {
+    // DEC-090: con las acreditaciones apagadas la bandeja no existe (RN-GEN-01)
+    if (!estaEncendido("acreditaciones")) notFound();
     const usuario = await getUsuarioAutenticado();
 
     if (!usuario) {

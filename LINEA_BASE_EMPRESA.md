@@ -58,7 +58,7 @@ Los cambios independientes se verifican por bloques. La matriz D-05 vigente se a
 - `src/actions/adminEmpresas.ts`: permisos administrativos y datos actuales dentro de la transaccion; cambios, documentos, historial y notificacion outbox atomicos. El aviso administrativo ahora se entrega por el procesador de outbox existente, no por un envio directo fire-and-forget.
 - `src/lib/trabajos/procesarCierreVacante.ts`: lote acotado, candidaturas y progreso del trabajo en una transaccion. Dos workers se serializan; la finalizacion cuenta todos los pendientes para no perder candidatos que cruzan la gracia detras del cursor.
 - `src/lib/vacanteEstatus.server.ts`: sincronizacion del vencimiento bajo el mismo orden de bloqueos, manteniendo el dia local vigente.
-- Dependencias necesarias: `src/lib/postulaciones/cascadasCuenta.ts`, autosuspension estudiantil, cron cleanup-users y los borrados de registros no verificados en auth/registro/registroEmpresa. Solo se coordinan las cascadas, se omiten outboxes pendientes relacionados y se repiten predicados de elegibilidad; no cambian los 15 dias ni la politica existente de borrado.
+- Dependencias necesarias: `src/lib/postulaciones/cascadasCuenta.ts`, autosuspension estudiantil, cron cleanup-users (desde KAN-28, trabajo `cuentasProgramadas` de `/api/cron/diaria`) y los borrados de registros no verificados en auth/registro/registroEmpresa. Solo se coordinan las cascadas, se omiten outboxes pendientes relacionados y se repiten predicados de elegibilidad; no cambian los 15 dias ni la politica existente de borrado.
 
 ### Pruebas PostgreSQL aisladas
 
@@ -116,7 +116,7 @@ Fase iniciada, NO cerrada: las politicas pendientes de evaluacion, cierre y rese
 - `src/lib/trabajos/procesarCierreVacante.ts`: escaneo acotado y rotacion por updatedAt; Empresa/Vacante SKIP LOCKED permite atender otro trabajo. Jobs inconsistentes se registran como ERROR sin bloquear los validos. Fallos transaccionales dejan diagnostico y progreso protegido para reintentos. Se conserva idempotencia y el recorrido de diferidos por gracia.
 - `src/lib/notificaciones/outboxProcessor.ts`: reclamacion atomica SKIP LOCKED, lease con fencing por bloqueadoHasta, renovacion y CAS de confirmacion/fallo/omision. Gracia efectiva aplaza el envio. Notificacion interna y revision se deduplican bajo lock mediante datos.outboxId y se guardan juntas.
 - `src/lib/mail.ts`: clave idempotente opcional transmitida al SDK Resend existente. El outbox usa una clave estable derivada de su claveDeduplicacion. No hay red dentro de transacciones.
-- `src/app/api/cron/process-outbox/route.ts`: un fallo de cierre no impide intentar la otra cola; errores internos no se exponen en la respuesta.
+- `src/app/api/cron/process-outbox/route.ts`: un fallo de cierre no impide intentar la otra cola; errores internos no se exponen en la respuesta. (Desde KAN-28 la reemplaza `/api/cron/diaria`, que conserva ambas garantías.)
 
 ### Entrega y limites
 

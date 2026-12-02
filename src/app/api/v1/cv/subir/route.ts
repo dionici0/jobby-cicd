@@ -6,7 +6,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/v1/cv/subir — Sube un PDF como CV del estudiante (móvil).
- * Acepta multipart FormData (campo `cv`: File PDF ≤5MB) o JSON { pdfBase64, nombre? }.
+ * Acepta multipart FormData (campo `cv`: File PDF ≤4MB) o JSON { pdfBase64, nombre? }. En Vercel la petición completa
+ * no puede pasar de 4.5 MB (HZ-113): en base64 el PDF crece un tercio, así que por JSON cabe uno de unos 3.3 MB.
  * Delega en uploadCVAction (misma validación de PDF seguro que la web).
  */
 export async function POST(request: Request) {

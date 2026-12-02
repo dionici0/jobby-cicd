@@ -34,3 +34,13 @@ describe("urlPerfilPublicoVacante", () => {
     );
   });
 });
+
+describe("rutaCandidatosVacante (HZ-112)", () => {
+  it("HZ-112 arma el enlace con el id que lee la página de candidatos", async () => {
+    const { rutaCandidatosVacante } = await import("./vacanteUrls");
+    const { decodeId } = await import("./utils/hash");
+    const ruta = rutaCandidatosVacante(42);
+    expect(ruta).toMatch(/^\/empresa\/candidatos\/[A-Za-z0-9]+$/);
+    expect(decodeId(ruta.split("/").at(-1)!)).toBe(42);
+  });
+});

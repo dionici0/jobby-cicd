@@ -59,6 +59,8 @@ const DEFAULT_SECTIONS: SectionConfig[] = [
 ];
 
 interface MagicCVBuilderProps {
+    /** Interruptor del CV con IA (RN-GEN-02). Apagado no muestra el asistente. */
+    asistenteDisponible: boolean;
     onClose: () => void;
 }
 
@@ -81,7 +83,7 @@ async function saveMagicCVActionOnly(updatedData: Parameters<typeof saveMagicCVD
     }
 }
 
-export default function MagicCVBuilder({ onClose }: MagicCVBuilderProps) {
+export default function MagicCVBuilder({ asistenteDisponible, onClose }: MagicCVBuilderProps) {
     useScrollLock();
 
     const [mounted, setMounted] = useState(false);
@@ -116,10 +118,25 @@ export default function MagicCVBuilder({ onClose }: MagicCVBuilderProps) {
         {
             role: 'assistant',
             text: '¡Hola! Soy tu Asistente de Perfil Joby. Selecciona una sección arriba y pregúntame cómo mejorarla o corregirla. ¡Puedo sugerir cambios redactados y ayudarte a aplicarlos en un clic!',
+            soloLocal: true,
         },
     ]);
     const [userInput, setUserInput] = useState('');
     const [sendingChat, setSendingChat] = useState(false);
+    // RN-GEN-02 (KAN-48): mensajes que quedan hoy con el asistente
+    const [usoAsistente, setUsoAsistente] = useState<{ restantes: number; mensaje: string } | null>(null);
+    const refrescarUsoAsistente = useCallback(async () => {
+        try {
+            const respuesta = await fetch('/api/cv-assistant', { cache: 'no-store' });
+            if (!respuesta.ok) return;
+            const datos = await respuesta.json();
+            if (typeof datos?.restantes === 'number' && typeof datos?.mensaje === 'string') {
+                setUsoAsistente({ restantes: datos.restantes, mensaje: datos.mensaje });
+            }
+        } catch {
+            // Sin el dato, el servidor sigue aplicando el límite
+        }
+    }, []);
     const [focusSection, setFocusSection] = useState<AssistantSection>('bio');
     const backupsRef = useRef<Record<string, any>>({});
 
@@ -497,10 +514,19 @@ export default function MagicCVBuilder({ onClose }: MagicCVBuilderProps) {
             const response = await fetch('/api/cv-assistant', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ messages: updatedMessages, activeSectionData, activeSectionName }),
+                body: JSON.stringify({ messages: updatedMessages.filter(m => !m.soloLocal), activeSectionData, activeSectionName }),
             });
-            if (!response.ok) throw new Error('Error al conectar con el asistente');
-            const result = await response.json();
+            const result = await response.json().catch(() => ({}));
+            void refrescarUsoAsistente();
+            if (!response.ok) {
+                // El límite del día o el asistente sin responder: se muestra el mensaje del servidor
+                setChatMessages(prev => [...prev, {
+                    role: 'assistant',
+                    text: typeof result?.message === 'string' ? result.message : 'Lo siento, he tenido problemas para conectarme. Por favor, intenta de nuevo.',
+                    soloLocal: true,
+                }]);
+                return;
+            }
             if (result.success && result.data) {
                 setChatMessages(prev => [...prev, {
                     role: 'assistant',
@@ -515,11 +541,16 @@ export default function MagicCVBuilder({ onClose }: MagicCVBuilderProps) {
             setChatMessages(prev => [...prev, {
                 role: 'assistant',
                 text: 'Lo siento, he tenido problemas para conectarme. Por favor, intenta de nuevo.',
+                soloLocal: true,
             }]);
         } finally {
             setSendingChat(false);
         }
-    }, [userInput, sendingChat, chatMessages, focusSection]);
+    }, [userInput, sendingChat, chatMessages, focusSection, refrescarUsoAsistente]);
+
+    useEffect(() => {
+        if (showAssistant) void refrescarUsoAsistente();
+    }, [showAssistant, refrescarUsoAsistente]);
 
     const aplicarPropuesta = useCallback((propuesta: PropuestaCambio, messageIndex: number) => {
         const { campo, targetIndex, subIndex, valor } = propuesta;
@@ -676,6 +707,7 @@ export default function MagicCVBuilder({ onClose }: MagicCVBuilderProps) {
                     autoSaveStatus={autoSaveStatus}
                     hasUnsavedChanges={hasUnsavedChanges}
                     saving={saving}
+                    asistenteDisponible={asistenteDisponible}
                     showAssistant={showAssistant}
                     onToggleAssistant={() => setShowAssistant(v => !v)}
                     onClose={onClose}
@@ -811,20 +843,23 @@ export default function MagicCVBuilder({ onClose }: MagicCVBuilderProps) {
                     </div>
 
                     {/* Assistant Drawer */}
-                    <AssistantDrawer
-                        open={showAssistant}
-                        messages={chatMessages}
-                        userInput={userInput}
-                        sendingChat={sendingChat}
-                        focusSection={focusSection}
-                        hasProyectos={!!(data?.proyectos && data.proyectos.length > 0)}
-                        onClose={() => setShowAssistant(false)}
-                        onChangeUserInput={setUserInput}
-                        onSubmit={handleSendChatMessage}
-                        onChangeFocusSection={setFocusSection}
-                        onApplyProposal={aplicarPropuesta}
-                        onRevertProposal={deshacerPropuesta}
-                    />
+                    {asistenteDisponible && (
+                        <AssistantDrawer
+                            open={showAssistant}
+                            messages={chatMessages}
+                            userInput={userInput}
+                            sendingChat={sendingChat}
+                            focusSection={focusSection}
+                            hasProyectos={!!(data?.proyectos && data.proyectos.length > 0)}
+                            onClose={() => setShowAssistant(false)}
+                            onChangeUserInput={setUserInput}
+                            onSubmit={handleSendChatMessage}
+                            onChangeFocusSection={setFocusSection}
+                            onApplyProposal={aplicarPropuesta}
+                            onRevertProposal={deshacerPropuesta}
+                            uso={usoAsistente}
+                        />
+                    )}
                 </div>
             </div>
         </div>,

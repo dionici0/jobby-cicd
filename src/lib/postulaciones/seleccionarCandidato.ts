@@ -1,32 +1,36 @@
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
-import { EstatusPostulacion, RolUsuario } from "@prisma/client";
-import { bloquearCuentaActor, bloquearPostulacion, contarOcupacionVigente, ejecutarTransaccionSeleccion, ErrorProcesoSeleccion } from "./transaccion";
+import { AutorMensaje, EstatusPostulacion, RolUsuario } from "@prisma/client";
+import { bloquearCuentaActor, bloquearPostulacion, ejecutarTransaccionSeleccion, ErrorProcesoSeleccion } from "./transaccion";
+import { AVISO_CUENTA_NO_DISPONIBLE } from "@/lib/cuentas/visibilidad";
+import { validarMensajePostulacion } from "@/lib/reglasPostulacion";
+import { AVISO_SELECCION, CONFIRMACION_SELECCION, TITULO_SELECCION } from "./textosDecision";
+import { ETIQUETA_ESTATUS_POSTULACION } from "@/lib/vacanteEstatus";
+import { motivoSinPermiso, permisosEmpresa } from "@/lib/empresas/permisosEmpresa";
+import { enviarCorreosAlMomento } from "@/lib/notificaciones/envioAlMomento";
 
 export interface SeleccionarCandidatoInput {
     postulacionId: number;
     mensajePublico?: string;
     notaInterna?: string;
     versionEsperada?: number;
-    diasVigenciaReserva?: number;
 }
 
 export interface SeleccionarCandidatoResultado {
     success: boolean;
     error?: string;
     message?: string;
-    plazasOcupadas?: number;
-    capacidadTotal?: number;
 }
 
 /**
- * Servicio transaccional de selección empresarial con bloqueo pesimista en base de datos.
- * Aplica el protocolo compartido cuenta -> empresa -> vacante -> postulación -> asignación.
- * 1. Bloqueo de los recursos antes de validar la candidatura.
- * 2. Conteo de ocupación vigente (CONFIRMADA + RESERVADA vigente).
- * 3. Asignación de plaza en estado RESERVADA con plazo límite.
- * 4. Transición de postulación a ACEPTADA con auditoría y Outbox.
- * 5. Invitación formal de chat con consentimiento (SolicitudContacto) sin forzar apertura unilateral.
- * 6. Actualización atómica de revisión en BandejaEstado.
+ * Seleccionar a un candidato (RN-POS-08, RN-POS-09, RN-POS-13; DEC-024, DEC-030, DEC-037).
+ * «Seleccionada» (ACEPTADA) es el final dentro de Joby: la empresa sigue el proceso fuera de la app con el
+ * correo y el teléfono del estudiante (RN-POS-15). En una sola transacción, con el orden de bloqueos de siempre
+ * (cuenta → Empresa → Vacante → Postulación):
+ * 1. revisa la gracia, la transición, la versión y que la vacante no esté cerrada;
+ * 2. pasa la postulación a ACEPTADA;
+ * 3. escribe el evento con el mensaje de la empresa (obligatorio), la campana y el correo en la cola.
+ * Sin plazas ni reservas: se puede seleccionar a varios candidatos mientras la vacante siga abierta. No crea
+ * invitaciones de chat ni perfiles de comunidad, así que una falla de esas funciones no deshace la selección.
  */
 export async function seleccionarCandidatoService(
     input: SeleccionarCandidatoInput
@@ -39,10 +43,9 @@ export async function seleccionarCandidatoService(
         if (!usuario?.empresa) {
             return { success: false, error: "No autorizado: Solo empresas aprobadas pueden seleccionar candidatos." };
         }
-        const diasVigencia = input.diasVigenciaReserva ?? 3;
-        if (!Number.isInteger(diasVigencia) || diasVigencia <= 0) {
-            return { success: false, error: "La vigencia de la reserva debe ser un número entero positivo de días." };
-        }
+        // RN-POS-11: al seleccionar, el mensaje al estudiante es obligatorio
+        const mensaje = validarMensajePostulacion(input.mensajePublico ?? "");
+        if (!mensaje.ok) return { success: false, error: mensaje.mensaje };
 
         return await ejecutarTransaccionSeleccion(async (tx) => {
             const actor = await bloquearCuentaActor(tx, { usuarioId: usuario.id, rol: RolUsuario.EMPRESA });
@@ -51,12 +54,11 @@ export async function seleccionarCandidatoService(
             if (!actor.empresa || vacanteFila.empresaId !== actor.empresa.id) {
                 throw new ErrorProcesoSeleccion("Acceso denegado: Esta postulación pertenece a otra empresa.");
             }
-            if (vacanteFila.empresa.estatus_verificacion !== "APROBADA") {
-                throw new ErrorProcesoSeleccion("No autorizado: Solo empresas aprobadas pueden seleccionar candidatos.");
+            // RN-POS-06 (DEC-019): «Seleccionada» es definitiva; solo una empresa aprobada, con la empresa ya bloqueada
+            if (!permisosEmpresa(vacanteFila.empresa).seleccionar) {
+                throw new ErrorProcesoSeleccion(motivoSinPermiso(vacanteFila.empresa, "seleccionar"));
             }
-            await tx.$queryRaw`SELECT id FROM "AsignacionPlaza" WHERE "postulacionId" = ${input.postulacionId} FOR UPDATE`;
             const ahora = new Date();
-            // 1. Obtener la postulación con select mínimo
             const postulacion = await tx.postulacion.findUnique({
                 where: { id: input.postulacionId },
                 select: {
@@ -74,7 +76,6 @@ export async function seleccionarCandidatoService(
                             apellidoPaterno: true,
                             usuarioId: true,
                             usuario: { select: { id: true, correo: true } },
-                            perfilComunidad: { select: { id: true } }
                         }
                     },
                     vacante: {
@@ -82,15 +83,8 @@ export async function seleccionarCandidatoService(
                             id: true,
                             empresaId: true,
                             titulo: true,
-                            numPosiciones: true,
                             procesoConcluidoAt: true,
-                            empresa: {
-                                select: {
-                                    id: true,
-                                    nombre_comercial: true,
-                                    perfilComunidad: { select: { id: true } }
-                                }
-                            }
+                            empresa: { select: { id: true, nombre_comercial: true } }
                         }
                     }
                 }
@@ -98,6 +92,10 @@ export async function seleccionarCandidatoService(
 
             if (!postulacion) {
                 return { success: false, error: "Postulación no encontrada." };
+            }
+            // RN-CTA-19: la cuenta del estudiante se borró; su postulación queda solo como historial
+            if (!postulacion.estudiante) {
+                return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
             }
 
             if (postulacion.vacanteId !== vacanteFila.id || postulacion.vacante.empresaId !== actor.empresa.id) {
@@ -119,7 +117,7 @@ export async function seleccionarCandidatoService(
             if (!permitidasParaAceptar.includes(postulacion.estatus)) {
                 return {
                     success: false,
-                    error: `No es posible seleccionar una candidatura con estatus actual '${postulacion.estatus}'.`
+                    error: `No es posible seleccionar una candidatura «${ETIQUETA_ESTATUS_POSTULACION[postulacion.estatus]}».`
                 };
             }
 
@@ -138,38 +136,7 @@ export async function seleccionarCandidatoService(
                 };
             }
 
-            // 3. Contar ocupación vigente bajo el bloqueo
-            const asignacionExistente = await tx.asignacionPlaza.findUnique({ where: { postulacionId: postulacion.id } });
-            if (asignacionExistente) {
-                throw new ErrorProcesoSeleccion("Esta candidatura ya tiene una asignación de plaza. Recarga la página.");
-            }
-            const asignacionesOcupadas = await contarOcupacionVigente(tx, postulacion.vacanteId, ahora);
-            const capacidadTotal = vacanteFila.numPosiciones;
-
-            if (asignacionesOcupadas >= capacidadTotal) {
-                return {
-                    success: false,
-                    error: `Capacidad agotada: Todas las plazas disponibles (${capacidadTotal}/${capacidadTotal}) están reservadas o confirmadas.`
-                };
-            }
-
-            // 4. Crear una reserva sin sobrescribir asignaciones previas.
-            const expiraAt = new Date(ahora.getTime() + diasVigencia * 24 * 60 * 60 * 1000);
-            if (!Number.isFinite(expiraAt.getTime())) {
-                throw new ErrorProcesoSeleccion("La vigencia de la reserva no es válida.");
-            }
-
-            await tx.asignacionPlaza.create({
-                data: {
-                    vacanteId: postulacion.vacanteId,
-                    postulacionId: postulacion.id,
-                    estatus: "RESERVADA",
-                    expiraAt: expiraAt,
-                    version: 1
-                }
-            });
-
-            // 5. Actualizar la Postulacion a ACEPTADA
+            // Pasa a ACEPTADA (CAS sobre la versión, el estatus y la vacante sin cerrar)
             const cambio = await tx.postulacion.updateMany({
                 where: {
                     id: postulacion.id, version: input.versionEsperada ?? postulacion.version,
@@ -187,7 +154,7 @@ export async function seleccionarCandidatoService(
             if (cambio.count !== 1) throw new ErrorProcesoSeleccion("La información de la candidatura fue modificada por otro usuario. Por favor recarga la página.");
             const postActualizada = await tx.postulacion.findUniqueOrThrow({ where: { id: postulacion.id } });
 
-            // 6. Registrar en bitácora de auditoría PostulacionEvento
+            // Evento con el mensaje de la empresa
             await tx.postulacionEvento.create({
                 data: {
                     postulacionId: postulacion.id,
@@ -197,12 +164,13 @@ export async function seleccionarCandidatoService(
                     actorId: usuario.id,
                     estatusAnterior: postulacion.estatus,
                     estatusNuevo: EstatusPostulacion.ACEPTADA,
-                    mensajePublico: input.mensajePublico || "Candidato seleccionado para una oferta de plaza reservada.",
+                    mensajePublico: mensaje.limpio,
+                    autorMensaje: AutorMensaje.EMPRESA,
                     notaInterna: input.notaInterna || null
                 }
             });
 
-            // 7. Actualización monotónica de BandejaEstado para el estudiante
+            // Revisión monotónica de la bandeja del estudiante
             await tx.$executeRaw`
                 INSERT INTO "BandejaEstado" ("usuarioId", "revision", "updatedAt")
                 VALUES (${postulacion.estudiante.usuarioId}, 1, NOW())
@@ -210,111 +178,39 @@ export async function seleccionarCandidatoService(
                 DO UPDATE SET "revision" = "BandejaEstado"."revision" + 1, "updatedAt" = NOW()
             `;
 
-            // 8. Crear Notificacion in-app para el estudiante
-            const fechaLimiteStr = expiraAt.toLocaleDateString("es-MX", {
-                day: "numeric",
-                month: "short",
-                year: "numeric"
-            });
-
+            // RN-POS-08: aviso en la campana y correo, con el texto de Joby y el mensaje de la empresa
+            const { titulo } = postulacion.vacante;
+            const empresaNombre = postulacion.vacante.empresa.nombre_comercial;
             await tx.notificacion.create({
                 data: {
                     usuarioId: postulacion.estudiante.usuarioId,
-                    titulo: "🎉 ¡Oferta de plaza recibida!",
-                    mensaje: `La empresa ${postulacion.vacante.empresa.nombre_comercial} te ha seleccionado para "${postulacion.vacante.titulo}". Tu plaza está reservada hasta el ${fechaLimiteStr}. Revisa tu bandeja para responder.`,
+                    titulo: TITULO_SELECCION,
+                    mensaje: `${AVISO_SELECCION} «${titulo}», ${empresaNombre}: ${mensaje.limpio}`,
                     enlace: "/mis-postulaciones",
                     tipo: "GENERAL"
                 }
             });
 
-            // 9. Encolar evento Outbox para envío de correo transaccional
-            const dedupKey = `oferta-plaza:${postulacion.id}:${postActualizada.version}`;
             await tx.outboxEvento.create({
                 data: {
                     tipo: "CAMBIO_ESTATUS",
                     postulacionId: postulacion.id,
                     destinatarioEmail: postulacion.estudiante.usuario.correo,
                     destinatarioNombre: `${postulacion.estudiante.nombre} ${postulacion.estudiante.apellidoPaterno}`,
-                    asunto: `Oferta de plaza: ${postulacion.vacante.titulo} - ${postulacion.vacante.empresa.nombre_comercial}`,
-                    titulo: "¡Has sido seleccionado/a para una oferta de plaza!",
-                    mensaje: `La empresa ${postulacion.vacante.empresa.nombre_comercial} te ha seleccionado para "${postulacion.vacante.titulo}". Tu plaza está reservada hasta el ${fechaLimiteStr}. Revisa tu bandeja para responder y confirmar o declinar la oferta.`,
+                    asunto: `${TITULO_SELECCION}: ${titulo} - ${empresaNombre}`,
+                    titulo: TITULO_SELECCION,
+                    mensaje: `${AVISO_SELECCION}\n\nMensaje de ${empresaNombre}:\n${mensaje.limpio}\n\nVacante: ${titulo}`,
                     enlace: "/mis-postulaciones",
-                    enlaceTexto: "Revisar Oferta de Plaza",
+                    enlaceTexto: "Ver mi postulación",
                     tipoColor: "SUCCESS",
-                    claveDeduplicacion: dedupKey,
+                    claveDeduplicacion: `seleccion:${postulacion.id}:${postActualizada.version}`,
                     notBefore: ahora,
                     estado: "PENDIENTE"
                 }
             });
+            enviarCorreosAlMomento();
 
-            // 10. Emisión de Invitación de Chat con consentimiento (SolicitudContacto)
-            // Se asegura de no romper preferencias de privacidad del alumno
-            let estudiantePerfilId = postulacion.estudiante.perfilComunidad?.id;
-            if (!estudiantePerfilId) {
-                const nuevoPerfil = await tx.perfilComunidad.create({
-                    data: {
-                        estudianteId: postulacion.estudiante.id,
-                        presenciaSocialActiva: false,
-                        permitirPropuestas: false,
-                        mostrarEnInternet: false
-                    }
-                });
-                estudiantePerfilId = nuevoPerfil.id;
-            }
-
-            let empresaPerfilId = postulacion.vacante.empresa.perfilComunidad?.id;
-            if (!empresaPerfilId) {
-                const nuevoPerfilEmpresa = await tx.perfilComunidad.create({
-                    data: {
-                        empresaId: postulacion.vacante.empresa.id,
-                        presenciaSocialActiva: true,
-                        permitirPropuestas: true,
-                        mostrarEnInternet: true
-                    }
-                });
-                empresaPerfilId = nuevoPerfilEmpresa.id;
-            }
-
-            // Verificar si ya existe conversación activa para esta postulación
-            const convExistente = await tx.conversacion.findFirst({
-                where: {
-                    postulacionId: postulacion.id,
-                    estatus: "ACTIVA"
-                }
-            });
-
-            // Verificar si ya existe invitación pendiente vigente
-            const solicitudPendiente = await tx.solicitudContacto.findFirst({
-                where: {
-                    postulacionId: postulacion.id,
-                    emisorPerfilId: empresaPerfilId,
-                    receptorPerfilId: estudiantePerfilId,
-                    estatus: "PENDIENTE",
-                    expiraAt: { gt: ahora }
-                }
-            });
-
-            if (!convExistente && !solicitudPendiente) {
-                await tx.solicitudContacto.create({
-                    data: {
-                        emisorPerfilId: empresaPerfilId,
-                        receptorPerfilId: estudiantePerfilId,
-                        contexto: "POSTULACION",
-                        postulacionId: postulacion.id,
-                        vacanteId: postulacion.vacanteId,
-                        mensaje: `Hola ${postulacion.estudiante.nombre}, hemos seleccionado tu expediente para la vacante "${postulacion.vacante.titulo}" y te enviamos esta invitación para coordinar el proceso.`,
-                        estatus: "PENDIENTE",
-                        expiraAt: new Date(ahora.getTime() + 14 * 24 * 60 * 60 * 1000)
-                    }
-                });
-            }
-
-            return {
-                success: true,
-                message: `Candidato seleccionado con éxito. Se reservó la plaza hasta el ${fechaLimiteStr} y se envió la invitación de contacto.`,
-                plazasOcupadas: asignacionesOcupadas + 1,
-                capacidadTotal
-            };
+            return { success: true, message: CONFIRMACION_SELECCION };
         });
 
     } catch (error) {

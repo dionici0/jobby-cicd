@@ -1,60 +1,85 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { decryptId, encryptId } from "@/lib/utils/encryption";
+import { leerEnlacePerfilPublico, urlCvPublico } from "@/lib/perfilPublico/enlace";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
+import { getSession } from "@/lib/session";
+import {
+    PERFIL_VISIBLE,
+    SELECT_VISIBILIDAD_EMPRESA,
+    SELECT_VISIBILIDAD_ESTUDIANTE,
+    USUARIO_NO_DISPONIBLE,
+    empresaVisible,
+    estudianteVisible,
+} from "@/lib/cuentas/visibilidad";
 import { obtenerEstadoRelacionCompletoAction } from "@/actions/comunidad/solicitudesSeguimiento";
 import BotonSeguirEstudiante from "@/components/comunidad/BotonSeguirEstudiante";
 import PublicacionCard from "@/components/comunidad/PublicacionCard";
 import {
     FileText,
-    Mail,
     MapPin,
     Calendar,
     Briefcase,
     Cpu,
     Globe,
-    Download,
     UserCircle,
     GraduationCap,
     ExternalLink,
     Lock
 } from "lucide-react";
+import { formatearFechaGuardada } from "@/lib/fechasChetumal";
+import { estaEncendido } from "@/lib/interruptores";
+import { etiquetaContrato } from "@/lib/etiquetasVacante";
 
 interface PublicProfileProps {
     params: Promise<{ id: string }>;
 }
 
+// RN-GEN-03 (DEC-072): se comparte por enlace o QR; los buscadores no lo indexan
+export const metadata: Metadata = { robots: { index: false } };
+
 export default async function PublicProfilePage({ params }: PublicProfileProps) {
     const { id } = await params;
+    // El enlace solo usa letras, números, «-» y «_»: no hace falta decodificarlo (y un «%» suelto no rompe la página)
+    const enlace = id;
 
-    const estudianteId = decryptId(decodeURIComponent(id));
+    // RN-GEN-03 (HZ-76): el enlace es el id firmado; uno alterado no abre otro perfil
+    const estudianteId = leerEnlacePerfilPublico(enlace);
 
     if (!estudianteId) {
         notFound();
     }
 
-    const [estudiante, visitante] = await Promise.all([
+    const [estudiante, visitante, sesion] = await Promise.all([
         prisma.estudiante.findUnique({
             where: { id: estudianteId },
             include: {
+                ...SELECT_VISIBILIDAD_ESTUDIANTE,
                 universidad: true,
                 carrera: true,
                 experienciasAcreditadas: {
                     where: { postulacionId: null },
-                    orderBy: { fechaInicio: 'desc' }
+                    orderBy: { fechaInicio: 'desc' },
+                    // HZ-107: el nombre de la empresa de Joby; RN-GEN-05, «Usuario no disponible» si ya no se muestra
+                    include: { empresa: { select: { nombre_comercial: true, ...SELECT_VISIBILIDAD_EMPRESA } } },
                 },
                 proyectos: {
                     orderBy: { fechaInicio: 'desc' }
                 },
                 educacion_extra: {
                     orderBy: { año: 'desc' }
-                }
+                },
             }
         }),
         getUsuarioAutenticado({ incluirDetalles: false }),
+        getSession(),
     ]);
 
-    if (!estudiante || !estudiante.perfil_publico) {
+    // RN-GEN-05: una cuenta que no está activa no se muestra a los demás; su dueño sí la ve.
+    const esCuentaPropia = !!sesion?.userId && sesion.userId === estudiante?.usuarioId;
+    const ocultaPorCuenta = !!estudiante && !estudianteVisible(estudiante) && !esCuentaPropia;
+
+    if (!estudiante || !estudiante.perfil_publico || ocultaPorCuenta) {
         return (
             <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 font-sans">
                 <div className="bg-white max-w-2xl w-full rounded-[40px] p-8 md:p-16 text-center shadow-xl shadow-slate-200/50 border border-slate-100 relative overflow-hidden">
@@ -87,10 +112,14 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
         );
     }
 
-    const perfilComunidad = await prisma.perfilComunidad.findUnique({
-        where: { estudianteId: estudiante.id },
-        select: { id: true, presenciaSocialActiva: true },
-    });
+    // Con la comunidad apagada (RN-GEN-01) no se consulta nada suyo: sin seguir, contadores ni publicaciones
+    const comunidadDisponible = estaEncendido("comunidad");
+    const perfilComunidad = comunidadDisponible
+        ? await prisma.perfilComunidad.findUnique({
+            where: { estudianteId: estudiante.id },
+            select: { id: true, presenciaSocialActiva: true },
+        })
+        : null;
 
     const esDueno = visitante?.estudiante?.id === estudiante.id;
     let estadoRelacion: Awaited<ReturnType<typeof obtenerEstadoRelacionCompletoAction>> | null = null;
@@ -107,7 +136,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
     // Resolver el perfilComunidad del visitante para detectar correctamente
     // si ya le dio "like" a cada publicación. Solo si está autenticado y NO es
     // el dueño del perfil (no necesita "like" en sus propias publicaciones).
-    const visitantePerfil = visitante
+    const visitantePerfil = visitante && comunidadDisponible
         ? await prisma.perfilComunidad.findFirst({
             where: visitante.estudiante
                 ? { estudianteId: visitante.estudiante.id }
@@ -119,7 +148,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
         : null;
     const visitantePerfilId = visitantePerfil?.id ?? null;
 
-    const [publicacionesRaw, conteoSeguidores, conteoSeguidos] = await Promise.all([
+    const [publicacionesRaw, conteoSeguidores, conteoSeguidos] = !perfilComunidad ? [[], 0, 0] as const : await Promise.all([
         prisma.publicacion.findMany({
             where: {
                 autorPerfilId: perfilComunidad?.id ?? -1,
@@ -151,11 +180,12 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                     : false,
             },
         }),
+        // RN-GEN-05: solo cuentan seguidores y seguidos que se pueden mostrar.
         prisma.seguimiento.count({
-            where: { seguidoPerfilId: perfilComunidad?.id ?? -1 },
+            where: { seguidoPerfilId: perfilComunidad?.id ?? -1, seguidor: PERFIL_VISIBLE },
         }),
         prisma.seguimiento.count({
-            where: { seguidorPerfilId: perfilComunidad?.id ?? -1 },
+            where: { seguidorPerfilId: perfilComunidad?.id ?? -1, seguido: PERFIL_VISIBLE },
         }),
     ]);
 
@@ -165,7 +195,8 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
         audiencia: p.audiencia,
         createdAt: p.createdAt,
         empresa: p.empresa,
-        autorEstudiante: p.autorPerfil?.estudiante ?? null,
+        // El autor es el dueño de este perfil, que ya está compartido: su nombre lleva a este mismo enlace
+        autorEstudiante: p.autorPerfil?.estudiante ? { ...p.autorPerfil.estudiante, enlacePerfil: enlace } : null,
         vacante: null,
         experiencia: null,
         conteoLikes: p.conteoReacciones,
@@ -179,6 +210,8 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
     const showHabilidades = estudiante.compartir_habilidades && estudiante.habilidades.length > 0;
     const showIdiomas = estudiante.compartir_idiomas && estudiante.idiomas.length > 0;
     const showEducacion = estudiante.compartir_educacion && estudiante.educacion_extra.length > 0;
+    // RN-GEN-03 (DEC-059): el CV solo con «Compartir mi CV»; la ruta vuelve a revisar el permiso
+    const showCv = estudiante.compartir_cv && estudiante.cvArchivoId !== null;
 
     return (
         <div className="min-h-screen bg-slate-50/50 flex flex-col font-sans text-slate-900 pb-20">
@@ -190,7 +223,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                         <span className="font-black text-base tracking-tight text-slate-800">Joby</span>
                     </div>
                     <span className="text-[10px] bg-slate-100 border border-slate-200 text-slate-500 px-3 py-1 rounded-full font-black uppercase tracking-widest">
-                        Currículum Digital verificado
+                        Perfil compartido por el estudiante
                     </span>
                 </div>
             </header>
@@ -229,10 +262,6 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                                 <MapPin className="w-4 h-4 text-slate-400" />
                                 {estudiante.municipio ? `${estudiante.municipio}, ${estudiante.estado}` : "Ubicación"}
                             </span>
-                            <span className="flex items-center gap-1.5">
-                                <Mail className="w-4 h-4 text-slate-400" />
-                                {estudiante.matricula}
-                            </span>
                         </div>
 
                         <div className="flex flex-wrap gap-2 pt-2 justify-center md:justify-start">
@@ -243,7 +272,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                             )}
                             {estudiante.tipos_contrato.map(tipo => (
                                 <span key={tipo} className="px-3 py-1 bg-teal-50 text-teal-600 border border-teal-100 rounded-xl text-[10px] font-black uppercase tracking-widest">
-                                    {tipo.replace(/_/g, ' ')}
+                                    {etiquetaContrato(tipo)}
                                 </span>
                             ))}
                         </div>
@@ -268,11 +297,13 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                             </div>
                         )}
 
-                        <div className="flex items-center gap-4 text-xs text-slate-500 font-bold pt-2">
-                            <span>{conteoSeguidores} {conteoSeguidores === 1 ? "seguidor" : "seguidores"}</span>
-                            <span>·</span>
-                            <span>{conteoSeguidos} siguiendo</span>
-                        </div>
+                        {perfilComunidad && (
+                            <div className="flex items-center gap-4 text-xs text-slate-500 font-bold pt-2">
+                                <span>{conteoSeguidores} {conteoSeguidores === 1 ? "seguidor" : "seguidores"}</span>
+                                <span>·</span>
+                                <span>{conteoSeguidos} siguiendo</span>
+                            </div>
+                        )}
                     </div>
                 </div>
 
@@ -352,10 +383,14 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                                             <h4 className="font-bold text-slate-800 text-sm">{exp.puestoFuncion}</h4>
                                             <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wide flex items-center gap-1">
                                                 <Calendar className="w-3 h-3 text-slate-300" />
-                                                {new Date(exp.fechaInicio).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })} - {exp.fechaFin ? new Date(exp.fechaFin).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : 'Actualidad'}
+                                                {formatearFechaGuardada(exp.fechaInicio, "mesAnio")} - {exp.fechaFin ? formatearFechaGuardada(exp.fechaFin, "mesAnio") : 'Actualidad'}
                                             </span>
                                         </div>
-                                        <p className="text-xs text-slate-500 font-bold uppercase">{exp.empresaNombreExterno ?? "Empresa externa"}</p>
+                                        <p className="text-xs text-slate-500 font-bold uppercase">
+                                            {exp.empresa
+                                                ? (empresaVisible(exp.empresa) ? exp.empresa.nombre_comercial : USUARIO_NO_DISPONIBLE)
+                                                : (exp.empresaNombreExterno ?? "Empresa externa")}
+                                        </p>
                                         {logrosItems.length > 0 && (
                                             <ul className="list-disc pl-4 space-y-1 mt-2">
                                                 {logrosItems.map((logro, idx) => (
@@ -397,7 +432,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                                         </div>
                                         <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wide flex items-center gap-1 shrink-0">
                                             <Calendar className="w-3 h-3 text-slate-300" />
-                                            {new Date(proy.fechaInicio).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })} - {proy.fechaFin ? new Date(proy.fechaFin).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : 'En Desarrollo'}
+                                            {formatearFechaGuardada(proy.fechaInicio, "mesAnio")} - {proy.fechaFin ? formatearFechaGuardada(proy.fechaFin, "mesAnio") : 'En Desarrollo'}
                                         </span>
                                     </div>
                                     {proy.puntos_clave && proy.puntos_clave.length > 0 && (
@@ -436,26 +471,26 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                     </div>
                 )}
 
-                {/* Enlace de Descarga de CV en PDF si está cargado */}
-                {estudiante.cv_url && (
+                {/* RN-GEN-03: el CV compartido se abre por su dirección con permiso */}
+                {showCv && (
                     <div className="bg-slate-900 rounded-[24px] p-6 text-white flex flex-col sm:flex-row items-center justify-between gap-6 shadow-xl">
                         <div className="flex items-center gap-4">
                             <div className="p-3 bg-white/10 rounded-xl">
                                 <FileText className="w-6 h-6 text-primary" />
                             </div>
                             <div className="text-center sm:text-left">
-                                <h4 className="font-black text-base">Currículum PDF Adicional</h4>
-                                <p className="text-white/50 text-[10px] font-bold uppercase tracking-widest mt-1">Cargado por el estudiante</p>
+                                <h4 className="font-black text-base">Currículum en PDF</h4>
+                                <p className="text-white/50 text-[10px] font-bold uppercase tracking-widest mt-1">Compartido por el estudiante</p>
                             </div>
                         </div>
                         <a
-                            href={estudiante.cv_url}
+                            href={urlCvPublico(enlace)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="px-6 py-3 bg-primary hover:bg-emerald-700 text-white rounded-xl font-black text-xs uppercase tracking-wide transition-all shadow-md shadow-primary/20 hover:shadow-lg flex items-center gap-2"
                         >
-                            <Download className="w-4 h-4" />
-                            Descargar Archivo CV
+                            <FileText className="w-4 h-4" />
+                            Ver CV
                         </a>
                     </div>
                 )}

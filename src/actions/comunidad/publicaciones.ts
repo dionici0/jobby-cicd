@@ -4,10 +4,30 @@ import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { obtenerOCrearPerfilComunidad } from "./helpers";
-import { checkRateLimit } from "@/lib/rateLimit";
+import type { Prisma } from "@prisma/client";
+import {
+    PUBLICACION_DE_AUTOR_VISIBLE, SELECT_AUTOR_PUBLICACION, autorPublicacionVisible, obtenerOCrearPerfilComunidad,
+    rutaMuroComunidad,
+} from "./helpers";
+import {
+    AVISO_CUENTA_NO_DISPONIBLE, SELECT_VISIBILIDAD_EMPRESA, SELECT_VISIBILIDAD_ESTUDIANTE, USUARIO_NO_DISPONIBLE,
+    empresaVisible, estudianteVisible,
+} from "@/lib/cuentas/visibilidad";
+import { revisarLimiteFrecuencia } from "@/lib/comunidad/limiteFrecuencia";
+import { AVISO_SUSPENDIDA_EN_COMUNIDAD, permisosEmpresa } from "@/lib/empresas/permisosEmpresa";
 import { crearNotificacion } from "@/lib/notificaciones/crearNotificacion";
 import { logger } from "@/lib/logger";
+import { enlacePerfilPublico } from "@/lib/perfilPublico/enlace";
+import { ACCION_PUBLICACION_RETIRADA, ACTOR_ADMIN, OBJETIVO_PUBLICACION, registrarEnBitacora } from "@/lib/cuentas/bitacora";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
+import { encodeId } from "@/lib/hash";
+
+/** Los dos muros y, si es de una empresa, su perfil público, que lista sus últimas publicaciones. */
+function revalidarMuros(empresaId: number | null) {
+    revalidatePath("/comunidad");
+    revalidatePath("/empresa/comunidad");
+    if (empresaId) revalidatePath(`/perfil-publico-empresa/${encodeId(empresaId)}`);
+}
 
 const crearPublicacionSchema = z.object({
     contenido: z.string().min(5, "El contenido debe tener al menos 5 caracteres").max(2000, "Máximo 2,000 caracteres"),
@@ -23,6 +43,7 @@ export async function crearPublicacionEmpresaAction(input: {
     audiencia?: "COMUNIDAD_JOBY" | "PUBLICA";
     vacanteId?: number | null;
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA };
     try {
         const usuario = await getUsuarioAutenticado({ rolesPermitidos: ["EMPRESA"] });
         if (!usuario || !usuario.empresa) {
@@ -69,8 +90,7 @@ export async function crearPublicacionEmpresaAction(input: {
             }
         });
 
-        revalidatePath("/comunidad");
-        revalidatePath(`/perfil-publico-empresa/${usuario.empresa.id}`);
+        revalidarMuros(usuario.empresa.id);
 
         return {
             success: true,
@@ -98,32 +118,50 @@ export async function retirarPublicacionAction(input: {
 
         const publicacion = await prisma.publicacion.findUnique({
             where: { id: input.publicacionId },
-            include: { autorPerfil: true }
+            select: {
+                id: true, activa: true, empresaId: true, experienciaId: true, autorPerfil: { select: { estudianteId: true } },
+            },
         });
 
         if (!publicacion) {
             return { error: "La publicación no existe." };
         }
 
-        // Verificar titularidad (empresa dueña) o rol ADMIN
+        // La retira quien la publicó (la empresa dueña o el estudiante autor, como en su botón del muro) o un admin
         const esAdmin = usuario.rol === "ADMIN";
-        const esDueno = usuario.empresa && publicacion.empresaId === usuario.empresa.id;
+        const esDueno = publicacion.empresaId
+            ? publicacion.empresaId === usuario.empresa?.id
+            : !!usuario.estudiante && publicacion.autorPerfil?.estudianteId === usuario.estudiante.id;
 
         if (!esAdmin && !esDueno) {
             return { error: "No tienes permisos para retirar esta publicación." };
         }
 
-        await prisma.publicacion.update({
-            where: { id: input.publicacionId },
-            data: {
-                activa: false,
-                retiradaAt: new Date(),
-                motivoRetirada: input.motivo || (esAdmin ? "Retirada por administración" : "Retirada por el autor"),
+        const motivoRetirada = input.motivo || (esAdmin ? "Retirada por administración" : "Retirada por el autor");
+        await prisma.$transaction(async (tx) => {
+            await tx.publicacion.update({
+                where: { id: input.publicacionId },
+                data: { activa: false, retiradaAt: new Date(), motivoRetirada },
+            });
+            // Si el autor retira su tarjeta de logro, su experiencia deja de marcarse como compartida (como al retirarla del
+            // perfil). Si la retira un admin, sigue marcada: así no se ofrece volver a publicar lo que quitó la moderación.
+            if (publicacion.experienciaId && esDueno) {
+                await tx.experienciaEstudiante.update({
+                    where: { id: publicacion.experienciaId }, data: { compartidaEnMuro: false },
+                });
+            }
+            // RN-ADM-07 (DEC-050, KAN-47): lo que un admin retira de la comunidad queda en la bitácora
+            if (esAdmin && !esDueno && usuario.admin) {
+                await registrarEnBitacora(tx, {
+                    actor: { tipo: ACTOR_ADMIN, adminId: usuario.admin.id }, accion: ACCION_PUBLICACION_RETIRADA,
+                    objetivoTipo: OBJETIVO_PUBLICACION, objetivoId: publicacion.id, motivo: motivoRetirada,
+                    antes: { activa: publicacion.activa }, despues: { activa: false },
+                });
             }
         });
 
-        revalidatePath("/comunidad");
-        revalidatePath(`/perfil-publico-empresa/${publicacion.empresaId}`);
+        revalidarMuros(publicacion.empresaId);
+        if (publicacion.experienciaId && esDueno) revalidatePath("/perfil");
 
         return {
             success: true,
@@ -143,13 +181,19 @@ export async function establecerReaccionAction(input: {
     publicacionId: number;
     meGusta: boolean;
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {
             return { error: "Debes iniciar sesión para reaccionar a publicaciones." };
         }
 
-        const rate = checkRateLimit(usuario.id, "reaccion");
+        // RN-EMP-07 (DEC-026, DEC-064): una empresa suspendida no da «me gusta»; quitarlo sí puede
+        if (input.meGusta && usuario.empresa && !permisosEmpresa(usuario.empresa).interactuarEnComunidad) {
+            return { error: AVISO_SUSPENDIDA_EN_COMUNIDAD };
+        }
+
+        const rate = await revisarLimiteFrecuencia(usuario.id, "reaccion");
         if (!rate.permitido) {
             return { error: `Demasiadas reacciones. Intenta en ${rate.reintentarEnSegundos}s.` };
         }
@@ -164,11 +208,20 @@ export async function establecerReaccionAction(input: {
 
         const publicacion = await prisma.publicacion.findUnique({
             where: { id: publicacionId },
-            select: { id: true, activa: true, ocultaPorModeracion: true, autorPerfilId: true, creadoPorUsuarioId: true },
+            select: {
+                id: true, activa: true, ocultaPorModeracion: true, autorPerfilId: true, creadoPorUsuarioId: true,
+                ...SELECT_AUTOR_PUBLICACION,
+            },
         });
 
         if (!publicacion || !publicacion.activa || publicacion.ocultaPorModeracion) {
             return { error: "La publicación ya no está disponible." };
+        }
+
+        // RN-GEN-05: no se reacciona a la publicación de una cuenta que ya no se muestra; quitar la
+        // reacción sí se puede, como dejar de seguir.
+        if (meGusta && publicacion.autorPerfilId !== miPerfilId && !autorPublicacionVisible(publicacion)) {
+            return { error: AVISO_CUENTA_NO_DISPONIBLE };
         }
 
         const esPropiaReaccion = publicacion.creadoPorUsuarioId === usuario.id;
@@ -196,13 +249,13 @@ export async function establecerReaccionAction(input: {
                     data: { conteoReacciones: { increment: 1 } },
                     select: { conteoReacciones: true },
                 });
-                if (!esPropiaReaccion) {
+                if (!esPropiaReaccion && publicacion.creadoPorUsuarioId !== null) {
                     await crearNotificacion(tx, {
                         usuarioId: publicacion.creadoPorUsuarioId,
                         tipo: "REACCION_PUBLICACION",
                         titulo: "Nueva reacción en tu publicación",
                         mensaje: "Alguien reaccionó a tu publicación.",
-                        enlace: "/comunidad",
+                        enlace: rutaMuroComunidad(!!publicacion.empresa),
                         datos: { publicacionId },
                         actorPerfilId: miPerfilId,
                     });
@@ -239,6 +292,89 @@ export async function establecerReaccionAction(input: {
     }
 }
 
+const INCLUDE_LOGRO = {
+    empresa: {
+        select: {
+            id: true,
+            nombre_comercial: true,
+            logo_url: true,
+            ...SELECT_VISIBILIDAD_EMPRESA,
+        }
+    },
+    estudiante: {
+        select: {
+            id: true,
+            nombre: true,
+            apellidoPaterno: true,
+            apellidoMaterno: true,
+            foto_perfil_url: true,
+            carrera: { select: { nombre: true } },
+            ...SELECT_VISIBILIDAD_ESTUDIANTE,
+        }
+    }
+} satisfies Prisma.ExperienciaEstudianteInclude;
+
+type LogroLeido = Prisma.ExperienciaEstudianteGetPayload<{ include: typeof INCLUDE_LOGRO }>;
+
+/**
+ * Datos de la tarjeta de logro. RN-GEN-05: la empresa que ya no se muestra sale como "Usuario no disponible"
+ * (sin logo ni enlace) y el estudiante que ya no se muestra no se envía.
+ */
+function formatearLogro(experiencia: LogroLeido) {
+    const { empresa, estudiante } = experiencia;
+    const empresaOculta = !!empresa && !empresaVisible(empresa);
+    return {
+        id: experiencia.id,
+        puestoFuncion: experiencia.puestoFuncion,
+        tipo: experiencia.tipo,
+        fechaInicio: experiencia.fechaInicio,
+        fechaFin: experiencia.fechaFin,
+        esActual: experiencia.esActual,
+        actividades: experiencia.actividades,
+        aportacionLogro: experiencia.aportacionLogro,
+        habilidades: experiencia.habilidades,
+        competenciasAcreditadas: experiencia.competenciasAcreditadas || [],
+        ratingEmpresa: experiencia.ratingEmpresa,
+        comentarioEmpresa: experiencia.comentarioEmpresa,
+        acreditadaAt: experiencia.acreditadaAt,
+        estatusConfirmacion: experiencia.estatusConfirmacion,
+        empresaNombreExterno: empresaOculta ? USUARIO_NO_DISPONIBLE : experiencia.empresaNombreExterno,
+        empresa: empresa && !empresaOculta ? {
+            id: empresa.id,
+            nombre_comercial: empresa.nombre_comercial,
+            logo_url: empresa.logo_url,
+            estatus_verificacion: empresa.estatus_verificacion,
+        } : null,
+        estudiante: estudiante && estudianteVisible(estudiante) ? {
+            id: estudiante.id,
+            nombre: estudiante.nombre,
+            apellidoPaterno: estudiante.apellidoPaterno,
+            apellidoMaterno: estudiante.apellidoMaterno,
+            foto_perfil_url: estudiante.foto_perfil_url,
+            carrera: estudiante.carrera,
+        } : null,
+    };
+}
+
+type AutorEstudianteLeido = {
+    id: number;
+    nombre: string;
+    apellidoPaterno: string;
+    foto_perfil_url: string | null;
+    carrera: { nombre: string };
+    perfil_publico: boolean;
+};
+
+/**
+ * RN-GEN-03 (HZ-76): el nombre del autor lleva a su perfil público con el enlace firmado, solo si lo compartió; si no,
+ * sería «Acceso Restringido». No se envía si compartió o no, solo el enlace.
+ */
+function autorEstudianteDelMuro(estudiante: AutorEstudianteLeido | null | undefined) {
+    if (!estudiante) return null;
+    const { perfil_publico, ...autor } = estudiante;
+    return { ...autor, enlacePerfil: perfil_publico ? enlacePerfilPublico(estudiante.id) : null };
+}
+
 /**
  * Consulta el muro comunitario paginado por cursor aplicando la política común de lectura y exclusión de bloqueos.
  */
@@ -247,6 +383,7 @@ export async function obtenerMuroComunidadAction(input?: {
     cursor?: number;
     limite?: number;
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA, publicaciones: [], siguienteCursor: null };
     try {
         const usuario = await getUsuarioAutenticado();
         const limite = input?.limite || 10;
@@ -296,6 +433,13 @@ export async function obtenerMuroComunidadAction(input?: {
             whereClause.autorPerfilId = { notIn: perfilesBloqueadosIds };
         }
 
+        // RN-GEN-05: se ocultan las publicaciones de cuentas que ya no se muestran (las propias, nunca).
+        whereClause.AND = [
+            miPerfilId ? { OR: [{ autorPerfilId: miPerfilId }, PUBLICACION_DE_AUTOR_VISIBLE] } : PUBLICACION_DE_AUTOR_VISIBLE,
+        ];
+        // DEC-090: con las acreditaciones apagadas tampoco salen las tarjetas de logro ya publicadas
+        if (!estaEncendido("acreditaciones")) whereClause.AND.push({ experienciaId: null });
+
         // Audiencia: si no está autenticado, solo publicaciones PUBLICA
         if (!usuario) {
             whereClause.audiencia = "PUBLICA";
@@ -308,6 +452,8 @@ export async function obtenerMuroComunidadAction(input?: {
             }
             whereClause.autorPerfilId = { in: perfilesSeguidosIds };
         }
+        // «Empresas»: solo lo que publican las empresas (antes mostraba todo)
+        if (filtro === "EMPRESAS") whereClause.empresaId = { not: null };
 
         const publicaciones = await prisma.publicacion.findMany({
             where: whereClause,
@@ -332,7 +478,8 @@ export async function obtenerMuroComunidadAction(input?: {
                                 nombre: true,
                                 apellidoPaterno: true,
                                 foto_perfil_url: true,
-                                carrera: { select: { nombre: true } }
+                                carrera: { select: { nombre: true } },
+                                perfil_publico: true,
                             }
                         }
                     }
@@ -346,28 +493,7 @@ export async function obtenerMuroComunidadAction(input?: {
                         estatus: true,
                     }
                 },
-                experiencia: {
-                    include: {
-                        empresa: {
-                            select: {
-                                id: true,
-                                nombre_comercial: true,
-                                logo_url: true,
-                                estatus_verificacion: true,
-                            }
-                        },
-                        estudiante: {
-                            select: {
-                                id: true,
-                                nombre: true,
-                                apellidoPaterno: true,
-                                apellidoMaterno: true,
-                                foto_perfil_url: true,
-                                carrera: { select: { nombre: true } }
-                            }
-                        }
-                    }
-                },
+                experiencia: { include: INCLUDE_LOGRO },
                 reacciones: miPerfilId ? {
                     where: { perfilId: miPerfilId },
                     select: { id: true }
@@ -387,7 +513,7 @@ export async function obtenerMuroComunidadAction(input?: {
             audiencia: p.audiencia,
             createdAt: p.createdAt,
             empresa: p.empresa,
-            autorEstudiante: p.autorPerfil?.estudiante || null,
+            autorEstudiante: autorEstudianteDelMuro(p.autorPerfil?.estudiante),
             vacante: p.vacante ? {
                 id: p.vacante.id,
                 titulo: p.vacante.titulo,
@@ -396,25 +522,7 @@ export async function obtenerMuroComunidadAction(input?: {
                 estatus: p.vacante.estatus,
                 disponible: p.vacante.estatus === "ABIERTA",
             } : null,
-            experiencia: p.experiencia ? {
-                id: p.experiencia.id,
-                puestoFuncion: p.experiencia.puestoFuncion,
-                tipo: p.experiencia.tipo,
-                fechaInicio: p.experiencia.fechaInicio,
-                fechaFin: p.experiencia.fechaFin,
-                esActual: p.experiencia.esActual,
-                actividades: p.experiencia.actividades,
-                aportacionLogro: p.experiencia.aportacionLogro,
-                habilidades: p.experiencia.habilidades,
-                competenciasAcreditadas: p.experiencia.competenciasAcreditadas || [],
-                ratingEmpresa: p.experiencia.ratingEmpresa,
-                comentarioEmpresa: p.experiencia.comentarioEmpresa,
-                acreditadaAt: p.experiencia.acreditadaAt,
-                estatusConfirmacion: p.experiencia.estatusConfirmacion,
-                empresaNombreExterno: p.experiencia.empresaNombreExterno,
-                empresa: p.experiencia.empresa,
-                estudiante: p.experiencia.estudiante
-            } : null,
+            experiencia: p.experiencia ? formatearLogro(p.experiencia) : null,
             conteoLikes: p.conteoReacciones,
             conteoComentarios: p.conteoComentarios,
             dioLike: miPerfilId ? (Array.isArray(p.reacciones) && p.reacciones.length > 0) : false,
@@ -439,13 +547,14 @@ export async function compartirPublicacionAction(input: {
     publicacionId: number;
     plataforma: "LINK_COPIADO" | "WHATSAPP" | "FACEBOOK" | "X" | "EMAIL" | "NATIVE_SHARE" | "OTRO";
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {
             return { error: "Debes iniciar sesión para compartir." };
         }
 
-        const rate = checkRateLimit(usuario.id, "seguimiento");
+        const rate = await revisarLimiteFrecuencia(usuario.id, "seguimiento");
         if (!rate.permitido) {
             return { error: `Demasiados compartidos. Intenta en ${rate.reintentarEnSegundos}s.` };
         }
@@ -457,11 +566,19 @@ export async function compartirPublicacionAction(input: {
 
         const publicacion = await prisma.publicacion.findUnique({
             where: { id: input.publicacionId },
-            select: { id: true, activa: true, ocultaPorModeracion: true, creadoPorUsuarioId: true },
+            select: {
+                id: true, activa: true, ocultaPorModeracion: true, autorPerfilId: true, creadoPorUsuarioId: true,
+                ...SELECT_AUTOR_PUBLICACION,
+            },
         });
 
         if (!publicacion || !publicacion.activa || publicacion.ocultaPorModeracion) {
             return { error: "La publicación ya no está disponible." };
+        }
+
+        // RN-GEN-05: no se comparte la publicación de una cuenta que ya no se muestra.
+        if (publicacion.autorPerfilId !== resolved.perfil.id && !autorPublicacionVisible(publicacion)) {
+            return { error: AVISO_CUENTA_NO_DISPONIBLE };
         }
 
         await prisma.$transaction(async (tx) => {
@@ -476,13 +593,13 @@ export async function compartirPublicacionAction(input: {
                 where: { id: input.publicacionId },
                 data: { conteoCompartidos: { increment: 1 } },
             });
-            if (publicacion.creadoPorUsuarioId !== usuario.id) {
+            if (publicacion.creadoPorUsuarioId !== null && publicacion.creadoPorUsuarioId !== usuario.id) {
                 await crearNotificacion(tx, {
                     usuarioId: publicacion.creadoPorUsuarioId,
                     tipo: "COMPARTO_PUBLICACION",
                     titulo: "Alguien compartió tu publicación",
                     mensaje: "Tu publicación fue compartida.",
-                    enlace: "/comunidad",
+                    enlace: rutaMuroComunidad(!!publicacion.empresa),
                     datos: { publicacionId: input.publicacionId },
                     actorPerfilId: resolved.perfil.id,
                 });

@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import type { InfiniteData } from "@tanstack/react-query";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles, Building2, Users, RefreshCw, Loader2, MessageSquareOff } from "lucide-react";
 import PublicacionCard from "./PublicacionCard";
 import { obtenerMuroComunidadAction } from "@/actions/comunidad/publicaciones";
-import { toast } from "sonner";
+import { CLAVE_MURO } from "./claveMuro";
 
 interface PublicacionItem {
     id: number;
@@ -24,6 +25,7 @@ interface PublicacionItem {
         apellidoPaterno: string;
         foto_perfil_url: string | null;
         carrera?: { nombre: string };
+        enlacePerfil?: string | null;
     } | null;
     vacante: {
         id: number;
@@ -50,10 +52,9 @@ interface MuroClientProps {
 
 const PAGE_SIZE = 10;
 
-async function fetchMuroPage(args: { filtro: Filtro; cursor?: number | null }): Promise<{
-    publicaciones: PublicacionItem[];
-    siguienteCursor: number | null;
-}> {
+type PaginaMuro = { publicaciones: PublicacionItem[]; siguienteCursor: number | null };
+
+async function fetchMuroPage(args: { filtro: Filtro; cursor?: number | null }): Promise<PaginaMuro> {
     const res = await obtenerMuroComunidadAction({
         filtro: args.filtro,
         cursor: args.cursor ?? undefined,
@@ -74,14 +75,22 @@ export default function MuroClient({
     filtroInicial = "TODO",
 }: MuroClientProps) {
     const [filtro, setFiltro] = useState<Filtro>(filtroInicial);
+    // Cuándo llegaron los datos del servidor: si la caché se borra y se vuelven a usar, ya cuentan como viejos y se piden
+    const [montadoEn] = useState(() => Date.now());
     const queryClient = useQueryClient();
-    const QUERY_KEY = ["muro", filtro] as const;
+    const QUERY_KEY = [CLAVE_MURO, filtro] as const;
 
+    // La primera página ya viene de la página del servidor: se muestra sin volver a pedirla. Al publicar, el modal
+    // invalida CLAVE_MURO y el muro se vuelve a pedir con la publicación nueva.
     const query = useInfiniteQuery({
         queryKey: QUERY_KEY,
         queryFn: ({ pageParam }) => fetchMuroPage({ filtro, cursor: pageParam }),
         initialPageParam: null as number | null,
         getNextPageParam: (lastPage) => lastPage.siguienteCursor,
+        initialData: filtro === filtroInicial
+            ? { pages: [{ publicaciones: publicacionesIniciales, siguienteCursor: siguienteCursorInicial }], pageParams: [null] }
+            : undefined,
+        initialDataUpdatedAt: montadoEn,
         staleTime: 15_000,
     });
 
@@ -90,8 +99,9 @@ export default function MuroClient({
         setFiltro(nuevoFiltro);
     };
 
+    // Se quita de todas las pestañas del muro, no solo de la abierta
     const handlePublicacionRetirada = (id: number) => {
-        queryClient.setQueryData(QUERY_KEY, (oldData: typeof query.data | undefined) => {
+        queryClient.setQueriesData<InfiniteData<PaginaMuro>>({ queryKey: [CLAVE_MURO] }, (oldData) => {
             if (!oldData) return oldData;
             return {
                 ...oldData,
@@ -103,15 +113,11 @@ export default function MuroClient({
         });
     };
 
-    const isInitialLoad = filtro === filtroInicial && query.data?.pages[0]?.publicaciones.length === publicacionesIniciales.length;
-    const publicaciones = query.data?.pages.flatMap(p => p.publicaciones) ?? (isInitialLoad ? publicacionesIniciales : []);
-    const isLoading = query.isLoading || query.isFetching;
+    const publicaciones = query.data?.pages.flatMap(p => p.publicaciones) ?? [];
+    const isLoading = query.isLoading;
     const isLoadingMore = query.isFetchingNextPage;
     const hasNextPage = query.hasNextPage;
-
-    if (query.error && !query.data) {
-        toast.error((query.error as Error).message || "Error al cargar muro");
-    }
+    const errorAlCargar = query.error && !query.data;
 
     return (
         <div className="space-y-6">
@@ -156,7 +162,19 @@ export default function MuroClient({
                 </button>
             </div>
 
-            {isLoading && publicaciones.length === 0 ? (
+            {errorAlCargar ? (
+                <div role="alert" className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl p-8 text-center max-w-md mx-auto space-y-3">
+                    <p className="text-sm text-stone-700 dark:text-stone-300">No se pudieron cargar las publicaciones.</p>
+                    <button
+                        type="button"
+                        onClick={() => query.refetch()}
+                        className="inline-flex items-center gap-2 px-4 py-2 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl text-xs sm:text-sm font-semibold text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800 transition-all"
+                    >
+                        <RefreshCw className="w-4 h-4 text-teal-600" />
+                        <span>Reintentar</span>
+                    </button>
+                </div>
+            ) : isLoading && publicaciones.length === 0 ? (
                 <div className="py-16 text-center text-stone-400 flex flex-col items-center justify-center gap-3">
                     <Loader2 className="w-7 h-7 animate-spin text-teal-600" />
                     <p className="text-sm font-medium">Actualizando muro...</p>

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { sendEmail } from "@/lib/mail";
+import { urlDeLaApp } from "@/lib/urlApp";
 
 interface DatosVacanteMatching {
     id: number;
@@ -82,8 +83,7 @@ export async function despacharNotificacionesNuevaVacante(vacanteId: number) {
         const estudiantesCandidatos = await prisma.estudiante.findMany({
             where: {
                 usuario: {
-                    activo: true,
-                    verifiedAt: { not: null },
+                    estadoCuenta: "ACTIVA",
                     aceptaNotificacionesEmpleo: true // FILTRO ESTRICTO LFPDPPP: Solo si consintió
                 }
             },
@@ -94,7 +94,7 @@ export async function despacharNotificacionesNuevaVacante(vacanteId: number) {
             }
         });
 
-        const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://jobychetumal.online";
+        const baseUrl = urlDeLaApp();
         const nombreEmpresa = vacante.empresa?.nombre_comercial || "Una empresa de la región";
 
         for (const est of estudiantesCandidatos) {

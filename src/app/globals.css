@@ -259,3 +259,85 @@
 body.modal-open {
   overflow: hidden !important;
 }
+/* ==========================================================================
+   App móvil /m (Capacitor). Las clases m-* las usan MobileShell, MobileBottomNav y las páginas de la app, y no
+   estaban definidas: la barra inferior no quedaba fija (HZ-135). Diseño tomado de la rama de la app de Leonel
+   (feat/movil). Van en `@layer components`, así las utilidades de una página (p. ej. un `pb-*`) las pueden ajustar.
+   ========================================================================== */
+@layer components {
+  .m-shell {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 480px;
+    margin-inline: auto;
+    position: relative;
+    /* `clip` y no `hidden`: con `hidden` el shell sería el contenedor de scroll y el encabezado `sticky` se iría
+       con la página (revisión del lote 11) */
+    overflow-x: clip;
+    background-color: var(--background);
+    color: var(--foreground);
+    box-shadow: 0 0 40px -10px rgb(0 0 0 / 0.07);
+  }
+
+  .m-bottom-nav {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: 480px;
+    margin-inline: auto;
+    z-index: 50;
+    background-color: var(--card);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -4px 20px -2px rgb(0 0 0 / 0.08);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* El contenido de cada página nunca queda tapado por la barra inferior */
+  .m-page {
+    flex: 1 1 auto;
+    width: 100%;
+    overflow-x: clip;
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Una barra de acción fija justo encima de la barra inferior (la barra mide 4rem más 1px de borde) */
+  .m-barra-accion {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(4rem + 1px + env(safe-area-inset-bottom, 0px));
+    z-index: 40;
+    width: 100%;
+    max-width: 480px;
+    margin-inline: auto;
+  }
+
+  .m-press {
+    transition: transform 0.12s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.12s ease;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .m-press:active {
+    transform: scale(0.97);
+    opacity: 0.88;
+  }
+
+  .m-no-tap-highlight {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .m-safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .m-safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}

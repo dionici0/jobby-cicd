@@ -33,23 +33,17 @@ import {
     Loader2,
     Sparkles
 } from "lucide-react";
-
-const MESES_ABREV = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+import { fechaEnChetumal, formatearInstante, hoyEnChetumal } from "@/lib/fechasChetumal";
+import { AVISO_CUENTA_NO_DISPONIBLE } from "@/lib/cuentas/visibilidad";
+import { contraparteDisponible, nombreDeContraparte, subtituloDeContraparte } from "@/components/chat/contraparte";
 
 function formatearFechaCorta(fechaInput: string | Date | null | undefined) {
     if (!fechaInput) return "";
     const d = new Date(fechaInput);
     if (isNaN(d.getTime())) return "";
-    const hoy = new Date();
-    const esMismoDia =
-        d.getDate() === hoy.getDate() &&
-        d.getMonth() === hoy.getMonth() &&
-        d.getFullYear() === hoy.getFullYear();
-
-    if (esMismoDia) {
-        return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    }
-    return `${d.getDate()} ${MESES_ABREV[d.getMonth()]}`;
+    // "Hoy" es el día de Chetumal, igual en el servidor y en el navegador (RN-GEN-04).
+    if (fechaEnChetumal(d) === hoyEnChetumal()) return formatearInstante(d, "hora");
+    return formatearInstante(d, "diaMes");
 }
 
 function reproducirSonidoNotificacion() {
@@ -475,25 +469,18 @@ export function FloatingMessagingDock({ chatInicial }: FloatingMessagingDockProp
         contraparteUltimaLecturaAt &&
         (Date.now() - new Date(contraparteUltimaLecturaAt).getTime() < 60000)
     );
-    const nombreContraparte =
-        contraparteActiva?.empresa?.nombre_comercial ||
-        (contraparteActiva?.estudiante
-            ? `${contraparteActiva.estudiante.nombre} ${contraparteActiva.estudiante.apellidoPaterno}`
-            : "Chat");
+    // RN-GEN-05: con una cuenta que ya no se muestra queda el historial, sin poder responderle.
+    const puedeResponder = contraparteDisponible(contraparteActiva);
+    const nombreContraparte = nombreDeContraparte(contraparteActiva, "Chat");
     const avatarContraparte =
         contraparteActiva?.empresa?.logo_url || contraparteActiva?.estudiante?.foto_perfil_url;
-    const subtituloContraparte =
-        contraparteActiva?.empresa
-            ? (conversacionActiva?.vacante?.titulo ? `Vacante: ${conversacionActiva.vacante.titulo}` : contraparteActiva.empresa.municipio || "Empresa")
-            : contraparteActiva?.estudiante?.carrera?.nombre || "Estudiante UTCH";
+    const subtituloContraparte = subtituloDeContraparte(contraparteActiva, conversacionActiva?.vacante?.titulo);
 
     // Filtrar conversaciones
     const conversacionesFiltradas = conversaciones.filter((c) => {
         if (!filtroBusqueda.trim()) return true;
         const query = filtroBusqueda.toLowerCase();
-        const nombre =
-            c.contraparte?.empresa?.nombre_comercial ||
-            `${c.contraparte?.estudiante?.nombre || ""} ${c.contraparte?.estudiante?.apellidoPaterno || ""}`;
+        const nombre = nombreDeContraparte(c.contraparte, "");
         const vacante = c.vacante?.titulo || "";
         const ultimo = c.ultimoMensaje?.cuerpo || "";
         return (
@@ -543,7 +530,7 @@ export function FloatingMessagingDock({ chatInicial }: FloatingMessagingDockProp
                                     ) : contraparteUltimaLecturaAt ? (
                                         <span suppressHydrationWarning className="inline-flex items-center gap-1 text-slate-400 shrink-0">
                                             <span>•</span>
-                                            Visto {new Date(contraparteUltimaLecturaAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                            Visto {formatearInstante(contraparteUltimaLecturaAt, "hora")}
                                         </span>
                                     ) : (
                                         <span className="inline-flex items-center gap-1 text-slate-400 shrink-0">
@@ -635,9 +622,9 @@ export function FloatingMessagingDock({ chatInicial }: FloatingMessagingDockProp
                                                                 <FileText className="w-4 h-4 shrink-0 text-teal-400" />
                                                                 <span className="text-[11px] font-medium truncate">{msg.documentoPermiso.documento?.titulo || "Documento adjunto"}</span>
                                                             </div>
-                                                            {msg.documentoPermiso.documento?.archivo_url && (
+                                                            {msg.documentoPermiso.estatus === "ACTIVO" && (
                                                                 <a
-                                                                    href={msg.documentoPermiso.documento.archivo_url}
+                                                                    href={`/api/chat/documentos/${msg.documentoPermiso.id}/descargar`}
                                                                     target="_blank"
                                                                     rel="noopener noreferrer"
                                                                     className="p-1 hover:bg-black/10 rounded transition-colors"
@@ -672,8 +659,9 @@ export function FloatingMessagingDock({ chatInicial }: FloatingMessagingDockProp
                                 <button
                                     type="button"
                                     onClick={() => setModalCompartirOpen(true)}
+                                    disabled={!puedeResponder}
                                     title="Adjuntar documento o CV"
-                                    className="p-2 text-slate-400 hover:text-teal-700 hover:bg-teal-50 rounded-xl transition-colors shrink-0"
+                                    className="p-2 text-slate-400 hover:text-teal-700 hover:bg-teal-50 rounded-xl transition-colors shrink-0 disabled:opacity-40 disabled:pointer-events-none"
                                 >
                                     <Paperclip className="w-4 h-4" />
                                 </button>
@@ -682,13 +670,14 @@ export function FloatingMessagingDock({ chatInicial }: FloatingMessagingDockProp
                                     type="text"
                                     value={textoInput}
                                     onChange={(e) => setTextoInput(e.target.value)}
-                                    placeholder="Escribe un mensaje..."
-                                    className="flex-1 bg-slate-100 hover:bg-slate-100/80 focus:bg-white text-slate-800 text-xs px-3 py-2 rounded-xl border border-transparent focus:border-teal-400 focus:outline-hidden transition-all"
+                                    disabled={!puedeResponder}
+                                    placeholder={puedeResponder ? "Escribe un mensaje..." : AVISO_CUENTA_NO_DISPONIBLE}
+                                    className="flex-1 bg-slate-100 hover:bg-slate-100/80 focus:bg-white text-slate-800 text-xs px-3 py-2 rounded-xl border border-transparent focus:border-teal-400 focus:outline-hidden transition-all disabled:cursor-not-allowed"
                                 />
 
                                 <button
                                     type="submit"
-                                    disabled={!textoInput.trim() || enviando}
+                                    disabled={!puedeResponder || !textoInput.trim() || enviando}
                                     title="Enviar mensaje"
                                     className={`p-2 rounded-xl shrink-0 transition-all ${
                                         textoInput.trim() && !enviando
@@ -836,11 +825,7 @@ export function FloatingMessagingDock({ chatInicial }: FloatingMessagingDockProp
                                 ) : (
                                     conversacionesFiltradas.map((conv) => {
                                         const contra = conv.contraparte;
-                                        const nombre =
-                                            contra?.empresa?.nombre_comercial ||
-                                            (contra?.estudiante
-                                                ? `${contra.estudiante.nombre} ${contra.estudiante.apellidoPaterno}`
-                                                : "Chat");
+                                        const nombre = nombreDeContraparte(contra, "Chat");
                                         const avatar = contra?.empresa?.logo_url || contra?.estudiante?.foto_perfil_url;
                                         const ultimoMsg = conv.ultimoMensaje;
                                         const esActivo = chatActivoId === conv.id;

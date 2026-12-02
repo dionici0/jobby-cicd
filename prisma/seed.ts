@@ -1,9 +1,18 @@
 import { PrismaClient } from '@prisma/client'
 import * as bcrypt from 'bcryptjs'
+import { leerVariablesObligatorias } from '../src/lib/env'
+import { imagenPng } from '../src/lib/seed/imagenesDePrueba'
 
 const prisma = new PrismaClient()
 
+// Contraseñas de las cuentas sembradas: vienen del entorno, nunca del código (KAN-31).
+const VARIABLES_SEED = ['ADMIN_PASSWORD', 'SEED_EMPRESAS_PASSWORD'] as const
+
 async function main() {
+  // Antes de escribir nada: si falta una variable, el seed se detiene sin tocar la base.
+  const { ADMIN_PASSWORD: adminPassword, SEED_EMPRESAS_PASSWORD: empresasPassword } =
+    leerVariablesObligatorias(VARIABLES_SEED)
+
   console.log('🌱 Iniciando la siembra de datos...')
 
   // 1. Crear la Universidad (Si no existe, la crea. Si existe, no hace nada)
@@ -39,20 +48,22 @@ async function main() {
     }
   }
 
-  // 3. Crear el Súper Administrador por defecto
+  // 3. Crear el Súper Administrador con la contraseña de ADMIN_PASSWORD
   const adminEmail = 'admin@utchetumal.edu.mx'
   const adminExistente = await prisma.user.findUnique({ where: { correo: adminEmail } })
 
   if (!adminExistente) {
-    const defaultPassword = 'AdminUtch2026'
     const salt = await bcrypt.genSalt(10)
-    const hash = await bcrypt.hash(defaultPassword, salt)
+    const hash = await bcrypt.hash(adminPassword, salt)
 
     await prisma.user.create({
       data: {
         correo: adminEmail,
         password_hash: hash,
         rol: 'ADMIN',
+        estadoCuenta: 'ACTIVA',
+        // KAN-47: un admin sin verifiedAt es uno que todavía no crea su contraseña
+        verifiedAt: new Date(),
         admin: {
           create: {
             nombre: '',
@@ -70,7 +81,20 @@ async function main() {
   // 4. Crear Empresas de Prueba
   console.log('🌱 Creando empresas de prueba...')
   const passwordSalt = await bcrypt.genSalt(10)
-  const companyPasswordHash = await bcrypt.hash('EmpresaUtch2026', passwordSalt)
+  const companyPasswordHash = await bcrypt.hash(empresasPassword, passwordSalt)
+
+  // Una empresa aprobada pasó por el flujo real: envió todo lo que se exige (RN-EMP-03, DEC-028), su contacto autorizó
+  // gestionar vacantes y la escuela validó su constancia. Así no aparece con el «!» de datos faltantes en el admin.
+  const ahora = new Date()
+  const aprobadaCompleta = (logo: string, foto: string) => ({
+    estatus_verificacion: 'APROBADA' as const,
+    logo_url: logo,
+    fotos_empresa: [foto],
+    contactoAutorizado: true,
+    contactoAutorizadoAt: ahora,
+    solicitudEnviadaAt: ahora,
+    primeraAprobacionAt: ahora,
+  })
 
   const empresasData = [
     {
@@ -89,8 +113,7 @@ async function main() {
         apellidoMaterno: 'Gómez',
         cargo_contacto: 'Director de Tecnología / Reclutador',
         telefono_contacto: '9831234567',
-        estatus_verificacion: 'APROBADA' as const,
-        fotos_empresa: [],
+        ...aprobadaCompleta(imagenPng(256, 256, [15, 118, 110], [251, 191, 36]), imagenPng(640, 400, [224, 242, 254], [30, 64, 175])),
       },
       vacantes: [
         {
@@ -135,8 +158,7 @@ async function main() {
         apellidoMaterno: '',
         cargo_contacto: 'Gerente de Capital Humano',
         telefono_contacto: '9847654321',
-        estatus_verificacion: 'APROBADA' as const,
-        fotos_empresa: [],
+        ...aprobadaCompleta(imagenPng(256, 256, [30, 64, 175], [253, 230, 138]), imagenPng(640, 400, [254, 243, 199], [146, 64, 14])),
       },
       vacantes: [
         {
@@ -232,6 +254,7 @@ async function main() {
           password_hash: companyPasswordHash,
           rol: 'EMPRESA',
           verifiedAt: new Date(),
+          estadoCuenta: 'ACTIVA',
           empresa: {
             create: item.empresa
           }
@@ -265,6 +288,23 @@ async function main() {
       where: { id: user.id },
       include: { empresa: true }
     })
+
+    // Lo que deja aprobar a una empresa en la app: su constancia validada (el archivo se borra al revisarla, RN-EMP-12)
+    // y su perfil de comunidad (`aprobarEmpresa`)
+    if (userConEmpresa?.empresa && item.empresa.estatus_verificacion === 'APROBADA') {
+      const empresaId = userConEmpresa.empresa.id
+      await prisma.documentoVerificacionEmpresa.upsert({
+        where: { empresaId },
+        create: { empresaId, resultado: 'VALIDADA', archivoSubidoAt: ahora, revisadaAt: ahora },
+        // Al volver a sembrar sigue aprobada, así que su constancia vuelve a quedar validada
+        update: { resultado: 'VALIDADA', archivoBase64: null, revisadaAt: ahora },
+      })
+      await prisma.perfilComunidad.upsert({
+        where: { empresaId },
+        create: { empresaId, presenciaSocialActiva: true, permitirPropuestas: true, mostrarEnInternet: true },
+        update: {},
+      })
+    }
 
     if (userConEmpresa?.empresa && item.vacantes.length > 0) {
       for (const vacanteData of item.vacantes) {

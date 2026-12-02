@@ -4,6 +4,9 @@ import { prisma } from "@/lib/prisma";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { obtenerOCrearPerfilComunidad } from "@/actions/comunidad/helpers";
 import { revalidatePath } from "next/cache";
+import { formatearFechaGuardada } from "@/lib/fechasChetumal";
+import { AVISO_CUENTA_NO_DISPONIBLE, SELECT_VISIBILIDAD_EMPRESA, empresaVisible } from "@/lib/cuentas/visibilidad";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
 
 /**
  * Publicación voluntaria de una tarjeta de logro en el muro de comunidad.
@@ -14,6 +17,8 @@ export async function publicarTarjetaLogroAction(input: {
     experienciaId: number;
     mensajePersonal?: string;
 }) {
+    // La tarjeta de logro presume una insignia: necesita la comunidad y las acreditaciones (DEC-090)
+    if (!estaEncendido("comunidad") || !estaEncendido("acreditaciones")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "Solo los estudiantes pueden publicar tarjetas de logros." };
@@ -33,18 +38,23 @@ export async function publicarTarjetaLogroAction(input: {
 
     const exp = await prisma.experienciaEstudiante.findUnique({
         where: { id: input.experienciaId },
-        include: { empresa: true }
+        include: { empresa: { select: { nombre_comercial: true, ...SELECT_VISIBILIDAD_EMPRESA } } }
     });
 
     if (!exp || exp.estudianteId !== usuario.estudiante.id) {
         return { success: false, error: "La experiencia no existe o no te pertenece." };
     }
 
+    // RN-GEN-05: el texto del logro nombra a la empresa; si ya no se muestra, no se publica.
+    if (exp.empresa && !empresaVisible(exp.empresa)) {
+        return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
+    }
+
     const nombreEmpresa = exp.empresa?.nombre_comercial || exp.empresaNombreExterno || "Empresa";
-    const fechaInicioStr = new Date(exp.fechaInicio).toLocaleDateString([], { month: "short", year: "numeric" });
+    const fechaInicioStr = formatearFechaGuardada(exp.fechaInicio, "mesAnio");
     const fechaFinStr = exp.esActual
         ? "Presente"
-        : (exp.fechaFin ? new Date(exp.fechaFin).toLocaleDateString([], { month: "short", year: "numeric" }) : "");
+        : (exp.fechaFin ? formatearFechaGuardada(exp.fechaFin, "mesAnio") : "");
 
     // Mensaje descriptivo del logro profesional
     let textoCuerpo = (input.mensajePersonal || "").trim();
@@ -108,6 +118,8 @@ export async function publicarTarjetaLogroAction(input: {
  * Retira la tarjeta de logro del muro comunitario sin eliminar el registro del currículum personal.
  */
 export async function retirarTarjetaLogroAction(input: { experienciaId: number }) {
+    // Quitar lo ya publicado sigue disponible con la comunidad apagada (RN-GEN-01): con las acreditaciones encendidas,
+    // la estadía compartida se ve en el perfil público de la empresa, y el estudiante debe poder retirarla
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "No autorizado." };

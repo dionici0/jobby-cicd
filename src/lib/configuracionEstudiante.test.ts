@@ -35,10 +35,13 @@ describe("fechaFinCooldownNombre", () => {
   });
 
   it("suma 30 días y formatea en es-MX", () => {
-    const fecha = fechaFinCooldownNombre(new Date(2026, 0, 1)); // 1 ene -> 31 ene
-    expect(fecha).toContain("31");
-    expect(fecha).toContain("enero");
-    expect(fecha).toContain("2026");
+    const fecha = fechaFinCooldownNombre(new Date("2026-01-01T17:00:00.000Z")); // 1 ene, 12:00 en Chetumal -> 31 ene
+    expect(fecha).toBe("31 de enero de 2026");
+  });
+
+  it("RN-GEN-04 muestra el fin del periodo en la fecha de Chetumal, no en la del servidor", () => {
+    // 1 ene a las 22:00 de Chetumal (2 ene en UTC): el periodo termina el 31 ene a las 22:00 de Chetumal.
+    expect(fechaFinCooldownNombre(new Date("2026-01-02T03:00:00.000Z"))).toBe("31 de enero de 2026");
   });
 });
 

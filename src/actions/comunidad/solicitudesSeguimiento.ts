@@ -4,9 +4,20 @@ import { logger } from "@/lib/logger";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { existeBloqueoBilateral, obtenerOCrearPerfilComunidad } from "./helpers";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { existeBloqueoBilateral, obtenerOCrearPerfilComunidad, rutaMuroComunidad } from "./helpers";
+import { revisarLimiteFrecuencia } from "@/lib/comunidad/limiteFrecuencia";
 import { crearNotificacion } from "@/lib/notificaciones/crearNotificacion";
+import { AVISO_CUENTA_NO_DISPONIBLE, PERFIL_VISIBLE, perfilVisible, SELECT_VISIBILIDAD_PERFIL } from "@/lib/cuentas/visibilidad";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
+import { urlPerfilPublico } from "@/lib/perfilPublico/enlace";
+
+/**
+ * HZ-106: el aviso lleva al perfil público de quien manda la solicitud, donde están «Aceptar» y «Rechazar», si lo
+ * compartió. Si no, el aviso va sin enlace: antes llevaba a `/p/<id del perfil de comunidad>`, que da 404.
+ */
+function enlaceSolicitante(usuario: { estudiante: { id: number; perfil_publico: boolean } | null }): string | undefined {
+    return usuario.estudiante?.perfil_publico ? urlPerfilPublico(usuario.estudiante.id) : undefined;
+}
 
 /**
  * Envía una solicitud de seguimiento a otro perfil (estudiante o empresa).
@@ -16,13 +27,14 @@ export async function enviarSolicitudSeguimientoAction(input: {
     receptorPerfilId: number;
     mensaje?: string;
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {
             return { error: "No autorizado. Sesión inválida." };
         }
 
-        const rate = checkRateLimit(usuario.id, "seguimiento");
+        const rate = await revisarLimiteFrecuencia(usuario.id, "seguimiento");
         if (!rate.permitido) {
             return { error: `Demasiadas solicitudes. Intenta en ${rate.reintentarEnSegundos}s.` };
         }
@@ -41,15 +53,16 @@ export async function enviarSolicitudSeguimientoAction(input: {
 
         const perfilDestino = await prisma.perfilComunidad.findUnique({
             where: { id: receptorPerfilId },
-            select: {
-                id: true,
-                estudiante: { select: { id: true } },
-                empresa: { select: { id: true, estatus_verificacion: true } },
-            },
+            select: { id: true, ...SELECT_VISIBILIDAD_PERFIL },
         });
 
         if (!perfilDestino) {
             return { error: "El perfil destino no existe." };
+        }
+
+        // RN-GEN-05: no se pide seguir a una cuenta que ya no se muestra.
+        if (!perfilVisible(perfilDestino)) {
+            return { error: AVISO_CUENTA_NO_DISPONIBLE };
         }
 
         const bloqueado = await existeBloqueoBilateral(miPerfilId, receptorPerfilId);
@@ -110,7 +123,7 @@ export async function enviarSolicitudSeguimientoAction(input: {
                     tipo: "SOLICITUD_SEGUIMIENTO",
                     titulo: "Nueva solicitud de seguimiento",
                     mensaje: "Alguien quiere seguirte y ver tus próximas publicaciones.",
-                    enlace: `/p/${receptorPerfilId}`,
+                    enlace: enlaceSolicitante(usuario),
                     datos: { solicitudId: solicitud.id, solicitantePerfilId: miPerfilId },
                     actorPerfilId: miPerfilId,
                 });
@@ -118,7 +131,6 @@ export async function enviarSolicitudSeguimientoAction(input: {
         }
 
         revalidatePath("/comunidad");
-        revalidatePath(`/p/${receptorPerfilId}`);
 
         return {
             success: true,
@@ -139,6 +151,7 @@ export async function responderSolicitudSeguimientoAction(input: {
     solicitudId: number;
     aceptar: boolean;
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {
@@ -160,6 +173,7 @@ export async function responderSolicitudSeguimientoAction(input: {
                 receptorPerfilId: true,
                 solicitantePerfilId: true,
                 estatus: true,
+                solicitante: { select: SELECT_VISIBILIDAD_PERFIL },
             },
         });
 
@@ -171,6 +185,10 @@ export async function responderSolicitudSeguimientoAction(input: {
         }
         if (solicitud.estatus !== "PENDIENTE") {
             return { error: `La solicitud ya fue ${solicitud.estatus.toLowerCase()}.` };
+        }
+        // RN-GEN-05: no se acepta a una cuenta que ya no se muestra (rechazarla sí se puede).
+        if (aceptar && !perfilVisible(solicitud.solicitante)) {
+            return { error: AVISO_CUENTA_NO_DISPONIBLE };
         }
 
         await prisma.$transaction(async (tx) => {
@@ -214,7 +232,7 @@ export async function responderSolicitudSeguimientoAction(input: {
                         tipo: "SOLICITUD_SEGUIMIENTO_ACEPTADA",
                         titulo: "Tu solicitud fue aceptada",
                         mensaje: "Aceptaron tu solicitud. Ahora puedes ver sus próximas publicaciones.",
-                        enlace: "/comunidad",
+                        enlace: rutaMuroComunidad(!!solicitantePerfil?.empresa),
                         datos: { receptorPerfilId: solicitud.receptorPerfilId },
                         actorPerfilId: miPerfilId,
                     });
@@ -223,7 +241,6 @@ export async function responderSolicitudSeguimientoAction(input: {
         }
 
         revalidatePath("/comunidad");
-        revalidatePath(`/p/${solicitud.solicitantePerfilId}`);
 
         return {
             success: true,
@@ -239,6 +256,7 @@ export async function responderSolicitudSeguimientoAction(input: {
  * Cancela una solicitud de seguimiento pendiente (solo el solicitante).
  */
 export async function cancelarSolicitudSeguimientoAction(input: { solicitudId: number }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {
@@ -294,6 +312,7 @@ export async function obtenerSolicitudesSeguimientoRecibidasAction(input?: {
     cursor?: number;
     limite?: number;
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA, solicitudes: [], siguienteCursor: null };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {
@@ -310,6 +329,8 @@ export async function obtenerSolicitudesSeguimientoRecibidasAction(input?: {
             where: {
                 receptorPerfilId: resolved.perfil.id,
                 estatus: "PENDIENTE",
+                // RN-GEN-05: no aparecen solicitantes que ya no se muestran.
+                solicitante: PERFIL_VISIBLE,
             },
             take: limite + 1,
             cursor: input?.cursor ? { id: input.cursor } : undefined,
@@ -358,6 +379,7 @@ export async function obtenerSolicitudesSeguimientoRecibidasAction(input?: {
  * Incluye seguimiento directo, solicitud pendiente enviada/recibida y bloqueos.
  */
 export async function obtenerEstadoRelacionCompletoAction(destinoPerfilId: number) {
+    if (!estaEncendido("comunidad")) return { siguiendo: false, bloqueadoPorMi: false, meTieneBloqueado: false, esMismoPerfil: false, solicitudEnviada: false, solicitudRecibida: false };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {

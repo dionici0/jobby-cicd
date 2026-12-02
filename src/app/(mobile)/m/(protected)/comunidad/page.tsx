@@ -1,4 +1,3 @@
-import { Metadata } from "next";
 import Link from "next/link";
 import { Users, GraduationCap } from "lucide-react";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
@@ -7,15 +6,18 @@ import { obtenerMiPerfilComunidadAction } from "@/actions/comunidad/perfil";
 import MuroClient from "@/components/comunidad/MuroClient";
 import CrearPublicacionEstudianteModal from "@/components/comunidad/CrearPublicacionEstudianteModal";
 import { MobileHeader } from "@/components/mobile/MobileHeader";
+import { notFound } from "next/navigation";
+import { estaEncendido, metadatosSiEncendido } from "@/lib/interruptores";
 
-export const metadata: Metadata = {
+export const generateMetadata = metadatosSiEncendido("comunidad", {
     title: "Comunidad",
     description: "Novedades y publicaciones de la comunidad universitaria.",
-};
+});
 
 export const dynamic = "force-dynamic";
 
 export default async function MobileComunidadPage() {
+    if (!estaEncendido("comunidad")) notFound();
     const usuario = await getUsuarioAutenticado({ incluirDetalles: false });
 
     const [muroRes, perfilRes] = await Promise.all([

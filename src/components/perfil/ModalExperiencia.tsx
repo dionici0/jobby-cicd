@@ -12,11 +12,11 @@ import {
     Check,
     Loader2,
     AlertCircle,
-    Info,
     FileText
 } from "lucide-react";
 import { crearExperienciaAction, editarExperienciaAction } from "@/actions/experiencias/gestion";
 import { TipoExperiencia } from "@prisma/client";
+import { fechaGuardadaComoCalendario } from "@/lib/fechasChetumal";
 
 interface EmpresaMin {
     id: number;
@@ -57,14 +57,15 @@ export function ModalExperiencia({
     useEffect(() => {
         if (experienciaAEditar) {
             setTipo(experienciaAEditar.tipo || "EMPLEO_FORMAL");
+            // RN-GEN-05: el nombre de una empresa que ya no se muestra no se copia al editar.
             setEmpresaNombreExterno(
                 experienciaAEditar.empresaNombreExterno ||
-                experienciaAEditar.empresa?.nombre_comercial ||
+                (experienciaAEditar.empresa?.disponible === false ? "" : experienciaAEditar.empresa?.nombre_comercial) ||
                 ""
             );
             setPuestoFuncion(experienciaAEditar.puestoFuncion || "");
-            setFechaInicio(experienciaAEditar.fechaInicio ? new Date(experienciaAEditar.fechaInicio).toISOString().split("T")[0] : "");
-            setFechaFin(experienciaAEditar.fechaFin ? new Date(experienciaAEditar.fechaFin).toISOString().split("T")[0] : "");
+            setFechaInicio(experienciaAEditar.fechaInicio ? fechaGuardadaComoCalendario(experienciaAEditar.fechaInicio) : "");
+            setFechaFin(experienciaAEditar.fechaFin ? fechaGuardadaComoCalendario(experienciaAEditar.fechaFin) : "");
             setEsActual(experienciaAEditar.esActual || false);
             setActividades(experienciaAEditar.actividades || "");
             setHabilidadesTexto(Array.isArray(experienciaAEditar.habilidades) ? experienciaAEditar.habilidades.join(", ") : "");
@@ -201,14 +202,6 @@ export function ModalExperiencia({
                     <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg">
                         <X className="w-5 h-5" />
                     </button>
-                </div>
-
-                {/* Info contextual sobre insignias Joby */}
-                <div className="mb-4 p-3.5 bg-teal-50/70 border border-teal-200 rounded-2xl text-xs text-teal-900 flex items-start gap-2.5">
-                    <Info className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-                    <div>
-                        <strong>¿Tuviste una estadía en Joby?</strong> Si te postularas y fuiste aceptado en una vacante de Joby, tu experiencia aparecerá automáticamente en la sección de <strong>Insignias Verificadas</strong> con el respaldo de la empresa contratante.
-                    </div>
                 </div>
 
                 {/* Error feedback */}

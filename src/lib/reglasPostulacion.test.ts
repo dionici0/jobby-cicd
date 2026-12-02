@@ -1,59 +1,48 @@
 import { describe, expect, it } from "vitest";
 import { EstatusPostulacion } from "@prisma/client";
-import { esCandidaturaVisibleParaEmpresa, postulacionesVisibles, validarMensajePostulacion } from "./reglasPostulacion";
+import {
+    MOTIVO_BAJA_ESTUDIANTE, MOTIVO_CUENTA_DESACTIVADA, canceladaConLaCuenta, esCandidaturaVisibleParaEmpresa,
+    estadoBotonPostular, validarMensajePostulacion,
+} from "./reglasPostulacion";
 
 const HOY = new Date("2026-09-25T12:00:00.000Z");
 
-describe("postulacionesVisibles", () => {
-    it("muestra postulaciones activas o en revision", () => {
-        expect(
-            postulacionesVisibles({
-                estatus: EstatusPostulacion.ENVIADA,
-                canceladaAt: null,
-                resueltaAt: null,
-                createdAt: HOY,
-            }, HOY),
-        ).toBe(true);
-        expect(
-            postulacionesVisibles({
-                estatus: EstatusPostulacion.ACEPTADA,
-                canceladaAt: null,
-                resueltaAt: HOY,
-                createdAt: HOY,
-            }, HOY),
-        ).toBe(true);
+describe("estadoBotonPostular (RN-POS-03, RN-POS-04, HZ-66)", () => {
+    const DENTRO_DE_LA_GRACIA = new Date(HOY.getTime() + 60_000);
+    const FUERA_DE_LA_GRACIA = new Date(HOY.getTime() - 60_000);
+    const postulacion = (estatus: EstatusPostulacion, editableHasta: Date, motivoResolucion: string | null = null) =>
+        ({ estatus, editableHasta, motivoResolucion });
+
+    it("RN-POS-03 sin postulación deja postular", () => {
+        expect(estadoBotonPostular(null, HOY)).toBe("PUEDE_POSTULAR");
     });
 
-    it("oculta canceladas o rechazadas después de 30 días", () => {
-        const hace31Dias = new Date(HOY.getTime() - 31 * 24 * 60 * 60 * 1000);
-        expect(
-            postulacionesVisibles({
-                estatus: EstatusPostulacion.CANCELADA,
-                canceladaAt: hace31Dias,
-                resueltaAt: null,
-                createdAt: hace31Dias,
-            }, HOY),
-        ).toBe(false);
-        expect(
-            postulacionesVisibles({
-                estatus: EstatusPostulacion.RECHAZADA,
-                canceladaAt: null,
-                resueltaAt: hace31Dias,
-                createdAt: hace31Dias,
-            }, HOY),
-        ).toBe(false);
+    it("HZ-66 lo que el estudiante canceló dentro de sus 5 minutos se puede volver a enviar", () => {
+        expect(estadoBotonPostular(postulacion(EstatusPostulacion.CANCELADA, DENTRO_DE_LA_GRACIA), HOY)).toBe("PUEDE_POSTULAR");
     });
 
-    it("muestra canceladas o rechazadas dentro de los 30 días", () => {
-        const hace10Dias = new Date(HOY.getTime() - 10 * 24 * 60 * 60 * 1000);
-        expect(
-            postulacionesVisibles({
-                estatus: EstatusPostulacion.CANCELADA,
-                canceladaAt: hace10Dias,
-                resueltaAt: null,
-                createdAt: hace10Dias,
-            }, HOY),
-        ).toBe(true);
+    it("RN-POS-04 pasada la gracia, lo cancelado ya no se vuelve a enviar", () => {
+        expect(estadoBotonPostular(postulacion(EstatusPostulacion.CANCELADA, FUERA_DE_LA_GRACIA), HOY)).toBe("CANCELADA");
+    });
+
+    it("RN-POS-04 la gracia termina justo en editableHasta, como en la acción de postular", () => {
+        expect(estadoBotonPostular(postulacion(EstatusPostulacion.CANCELADA, HOY), HOY)).toBe("CANCELADA");
+    });
+
+    it.each([MOTIVO_BAJA_ESTUDIANTE, MOTIVO_CUENTA_DESACTIVADA])(
+        "RN-POS-03 lo cancelado con la cuenta (%s) no se vuelve a enviar, aunque siga en la gracia",
+        (motivo) => {
+            expect(estadoBotonPostular(postulacion(EstatusPostulacion.CANCELADA, DENTRO_DE_LA_GRACIA, motivo), HOY))
+                .toBe("CANCELADA_CON_LA_CUENTA");
+        },
+    );
+
+    it.each([
+        EstatusPostulacion.ENVIADA, EstatusPostulacion.VISTA, EstatusPostulacion.EN_REVISION,
+        EstatusPostulacion.ACEPTADA, EstatusPostulacion.RECHAZADA,
+    ])("RN-POS-03 una postulación %s se muestra como enviada", (estatus) => {
+        expect(estadoBotonPostular(postulacion(estatus, DENTRO_DE_LA_GRACIA), HOY)).toBe("YA_POSTULADO");
+        expect(estadoBotonPostular(postulacion(estatus, FUERA_DE_LA_GRACIA), HOY)).toBe("YA_POSTULADO");
     });
 });
 
@@ -77,6 +66,37 @@ describe("esCandidaturaVisibleParaEmpresa", () => {
         EstatusPostulacion.RECHAZADA,
     ])("muestra %s con gracia vencida", (estatus) => {
         expect(esCandidaturaVisibleParaEmpresa({ estatus, editableHasta: graciaVencida }, HOY)).toBe(true);
+    });
+
+    it("RN-CTA-12 muestra la cancelada por la baja del estudiante si la empresa ya la tenía", () => {
+        expect(esCandidaturaVisibleParaEmpresa({
+            estatus: EstatusPostulacion.CANCELADA, editableHasta: graciaVencida, motivoResolucion: MOTIVO_BAJA_ESTUDIANTE, canceladaAt: HOY,
+        }, HOY)).toBe(true);
+    });
+
+    it("RN-CTA-12 RN-POS-04 la cancelada por la baja dentro de la gracia sigue oculta: la empresa nunca la vio", () => {
+        const creada = new Date(HOY.getTime() - 60 * 1000);
+        expect(esCandidaturaVisibleParaEmpresa({
+            estatus: EstatusPostulacion.CANCELADA, editableHasta: new Date(creada.getTime() + 5 * 60 * 1000),
+            motivoResolucion: MOTIVO_BAJA_ESTUDIANTE, canceladaAt: creada,
+        }, new Date(HOY.getTime() + 10 * 60 * 1000))).toBe(false);
+    });
+
+    it("RN-CTA-12 la cancelada por otro motivo sigue oculta", () => {
+        expect(esCandidaturaVisibleParaEmpresa({
+            estatus: EstatusPostulacion.CANCELADA, editableHasta: graciaVencida, motivoResolucion: MOTIVO_CUENTA_DESACTIVADA, canceladaAt: HOY,
+        }, HOY)).toBe(false);
+    });
+});
+
+describe("canceladaConLaCuenta (RN-POS-03)", () => {
+    it.each([MOTIVO_BAJA_ESTUDIANTE, MOTIVO_CUENTA_DESACTIVADA])("RN-POS-03 la cancelada con la cuenta (%s) no se vuelve a enviar", (motivoResolucion) => {
+        expect(canceladaConLaCuenta({ estatus: EstatusPostulacion.CANCELADA, motivoResolucion })).toBe(true);
+    });
+
+    it("RN-POS-03 la que el estudiante canceló en su gracia sí se puede reactivar", () => {
+        expect(canceladaConLaCuenta({ estatus: EstatusPostulacion.CANCELADA, motivoResolucion: null })).toBe(false);
+        expect(canceladaConLaCuenta({ estatus: EstatusPostulacion.ENVIADA, motivoResolucion: MOTIVO_BAJA_ESTUDIANTE })).toBe(false);
     });
 });
 

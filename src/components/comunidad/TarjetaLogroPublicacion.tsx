@@ -16,6 +16,7 @@ import {
     Check
 } from "lucide-react";
 import { encodeId } from "@/lib/hash";
+import { formatearFechaGuardada, formatearInstante } from "@/lib/fechasChetumal";
 
 interface TarjetaLogroPublicacionProps {
     experiencia: {
@@ -53,13 +54,13 @@ interface TarjetaLogroPublicacionProps {
 
 export function TarjetaLogroPublicacion({ experiencia }: TarjetaLogroPublicacionProps) {
     const nombreEmpresa = experiencia.empresa?.nombre_comercial || experiencia.empresaNombreExterno || "Empresa";
-    const fechaInicioStr = new Date(experiencia.fechaInicio).toLocaleDateString("es-MX", { month: "short", year: "numeric" });
+    const fechaInicioStr = formatearFechaGuardada(experiencia.fechaInicio, "mesAnio");
     const fechaFinStr = experiencia.esActual
         ? "Presente"
-        : (experiencia.fechaFin ? new Date(experiencia.fechaFin).toLocaleDateString("es-MX", { month: "short", year: "numeric" }) : "Concluida");
+        : (experiencia.fechaFin ? formatearFechaGuardada(experiencia.fechaFin, "mesAnio") : "Concluida");
 
     const fechaAcreditadaStr = experiencia.acreditadaAt
-        ? new Date(experiencia.acreditadaAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })
+        ? formatearInstante(experiencia.acreditadaAt, "corta")
         : null;
 
     // Tipología legible

@@ -7,7 +7,21 @@ import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { sendEmail } from "@/lib/mail";
 import { emitirNuevoMensaje, emitirEventoPerfil } from "@/lib/chatPubSub";
 import { obtenerSolicitudesContactoAction } from "@/actions/chat/solicitudes";
+import {
+    AVISO_CUENTA_NO_DISPONIBLE,
+    SELECT_VISIBILIDAD_EMPRESA,
+    SELECT_VISIBILIDAD_ESTUDIANTE,
+    perfilVisible,
+    SELECT_VISIBILIDAD_PERFIL,
+} from "@/lib/cuentas/visibilidad";
+import { urlDeLaApp } from "@/lib/urlApp";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
 
+// HZ-99: del documento adjunto, el navegador solo recibe sus datos; el archivo se baja por
+// /api/chat/documentos/[id]/descargar, que revisa el permiso y que la cuenta se muestre.
+const SELECT_DOCUMENTO_EN_MENSAJE = {
+    id: true, tipo: true, titulo: true, archivoNombre: true, archivoMime: true, archivoPesoBytes: true,
+} as const;
 
 export interface EnviarMensajeInput {
     conversacionId: number;
@@ -20,6 +34,7 @@ export interface EnviarMensajeInput {
  * Envía un mensaje en una conversación activa con orden monotónico garantizado e idempotencia estricta.
  */
 export async function enviarMensajeAction(input: EnviarMensajeInput) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario) {
         return { success: false, error: "No autorizado. Inicie sesión para enviar mensajes." };
@@ -55,7 +70,7 @@ export async function enviarMensajeAction(input: EnviarMensajeInput) {
         include: {
             documentoPermiso: {
                 include: {
-                    documento: true
+                    documento: { select: SELECT_DOCUMENTO_EN_MENSAJE }
                 }
             }
         }
@@ -74,7 +89,9 @@ export async function enviarMensajeAction(input: EnviarMensajeInput) {
     const conversacion = await prisma.conversacion.findUnique({
         where: { id: input.conversacionId },
         include: {
-            participantes: true
+            participantes: {
+                include: { perfil: { select: SELECT_VISIBILIDAD_PERFIL } }
+            }
         }
     });
 
@@ -93,11 +110,15 @@ export async function enviarMensajeAction(input: EnviarMensajeInput) {
 
     // Identificar a la contraparte para verificar bloqueos bilaterales
     const contraparte = conversacion.participantes.find(p => p.perfilId !== perfilInfo.perfil.id);
-    if (contraparte) {
-        const bloqueado = await existeBloqueoBilateral(perfilInfo.perfil.id, contraparte.perfilId);
-        if (bloqueado) {
-            return { success: false, error: "No se puede enviar mensajes a este perfil debido a un bloqueo de interacción." };
-        }
+    // RN-GEN-05: no se escribe a una cuenta que ya no se muestra. RN-CTA-19: sin contraparte, su cuenta
+    // se borró y la conversación solo queda como historial.
+    if (!contraparte || !perfilVisible(contraparte.perfil)) {
+        return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
+    }
+
+    const bloqueado = await existeBloqueoBilateral(perfilInfo.perfil.id, contraparte.perfilId);
+    if (bloqueado) {
+        return { success: false, error: "No se puede enviar mensajes a este perfil debido a un bloqueo de interacción." };
     }
 
     // Validar permiso de documento si aplica
@@ -149,7 +170,7 @@ export async function enviarMensajeAction(input: EnviarMensajeInput) {
                 include: {
                     documentoPermiso: {
                         include: {
-                            documento: true
+                            documento: { select: SELECT_DOCUMENTO_EN_MENSAJE }
                         }
                     }
                 }
@@ -219,14 +240,19 @@ export async function enviarMensajeAction(input: EnviarMensajeInput) {
                     const ultimaAct = destinatario.ultimaLecturaAt;
                     const estaEnLinea = Boolean(ultimaAct && (Date.now() - new Date(ultimaAct).getTime() < 60000));
 
-                    if (!estaEnLinea) {
+                    // RN-GEN-05: si quien escribe ya no se muestra (p. ej. una empresa suspendida), el correo
+                    // no lo nombra; tampoco tiene caso llamar a una conversación que no se puede contestar.
+                    const emisorVisible = perfilVisible(
+                        conversacion.participantes.find(p => p.perfilId === perfilInfo.perfil.id)?.perfil,
+                    );
+                    if (!estaEnLinea && emisorVisible) {
                         const correoDestino = destinatario.perfil.estudiante?.usuario?.correo || destinatario.perfil.empresa?.usuario?.correo;
                         const emisorNombre = perfilInfo.tipo === "ESTUDIANTE"
                             ? `${usuario.estudiante?.nombre || "Un estudiante"} ${usuario.estudiante?.apellidoPaterno || ""}`.trim()
                             : (usuario.empresa?.nombre_comercial || "Una empresa");
 
                         if (correoDestino) {
-                            const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://jobychetumal.online";
+                            const baseUrl = urlDeLaApp();
                             const linkChat = destinatario.perfil.empresa
                                 ? `${baseUrl}/empresa/mensajes?c=${input.conversacionId}`
                                 : `${baseUrl}/mensajes?c=${input.conversacionId}`;
@@ -265,7 +291,7 @@ export async function enviarMensajeAction(input: EnviarMensajeInput) {
                 },
                 include: {
                     documentoPermiso: {
-                        include: { documento: true }
+                        include: { documento: { select: SELECT_DOCUMENTO_EN_MENSAJE } }
                     }
                 }
             });
@@ -282,6 +308,7 @@ export async function enviarMensajeAction(input: EnviarMensajeInput) {
  * Consulta los mensajes nuevos a partir de un cursor de secuencia (sincronización delta) y la actividad de los participantes.
  */
 export async function consultarMensajesDeltaAction(input: { conversacionId: number; desdeSecuencia: number }) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA, mensajes: [], participantes: [], resumenBandeja: [] };
     const usuario = await getUsuarioAutenticado({ incluirDetalles: false });
     if (!usuario) {
         return { success: false, error: "No autenticado", mensajes: [], participantes: [], resumenBandeja: [] };
@@ -325,21 +352,23 @@ export async function consultarMensajesDeltaAction(input: { conversacionId: numb
                                 id: true,
                                 nombre: true,
                                 apellidoPaterno: true,
-                                foto_perfil_url: true
+                                foto_perfil_url: true,
+                                ...SELECT_VISIBILIDAD_ESTUDIANTE
                             }
                         },
                         empresa: {
                             select: {
                                 id: true,
                                 nombre_comercial: true,
-                                logo_url: true
+                                logo_url: true,
+                                ...SELECT_VISIBILIDAD_EMPRESA
                             }
                         }
                     }
                 },
                 documentoPermiso: {
                     include: {
-                        documento: true
+                        documento: { select: SELECT_DOCUMENTO_EN_MENSAJE }
                     }
                 }
             }
@@ -349,7 +378,8 @@ export async function consultarMensajesDeltaAction(input: { conversacionId: numb
             select: {
                 perfilId: true,
                 ultimaLecturaSecuencia: true,
-                ultimaLecturaAt: true
+                ultimaLecturaAt: true,
+                perfil: { select: SELECT_VISIBILIDAD_PERFIL }
             }
         }),
         prisma.participanteConversacion.findMany({
@@ -395,10 +425,23 @@ export async function consultarMensajesDeltaAction(input: { conversacionId: numb
         };
     });
 
+    const miPerfilId = perfilInfo.perfil.id;
+
     return {
         success: true,
-        mensajes,
-        participantes,
+        // RN-GEN-05: el mensaje de una cuenta que ya no se muestra se conserva, sin su nombre ni su foto.
+        mensajes: mensajes.map(m => m.emisorPerfilId === miPerfilId || perfilVisible(m.emisorPerfil)
+            ? m
+            : { ...m, documentoPermiso: null, emisorPerfil: {
+                id: m.emisorPerfil?.id ?? null, estudiante: null, empresa: null, disponible: false,
+                // RN-CTA-19: el emisor ya no existe; su cuenta se borró
+                dadoDeBaja: !m.emisorPerfil,
+            } }),
+        // RN-GEN-05: tampoco se muestra si está en línea.
+        participantes: participantes.map(({ perfil, ...p }) => ({
+            ...p,
+            ultimaLecturaAt: p.perfilId === miPerfilId || perfilVisible(perfil) ? p.ultimaLecturaAt : null
+        })),
         resumenBandeja
     };
 }
@@ -407,6 +450,7 @@ export async function consultarMensajesDeltaAction(input: { conversacionId: numb
  * Actualiza la última secuencia leída por el participante en la conversación.
  */
 export async function marcarLecturaConversacionAction(input: { conversacionId: number; secuenciaLeida: number }) {
+    if (!estaEncendido("chat")) return { success: false };
     const usuario = await getUsuarioAutenticado({ incluirDetalles: false });
     if (!usuario) return { success: false };
 
@@ -430,6 +474,11 @@ export async function marcarLecturaConversacionAction(input: { conversacionId: n
     } catch {
         return { success: false };
     }
+}
+
+function aIso(fecha: Date | string | null): string | null {
+    if (!fecha) return null;
+    return fecha instanceof Date ? fecha.toISOString() : fecha;
 }
 
 /**
@@ -457,7 +506,8 @@ const _obtenerBandejaPorPerfilCache = unstable_cache(
                                                 nombre: true,
                                                 apellidoPaterno: true,
                                                 foto_perfil_url: true,
-                                                carrera: { select: { nombre: true } }
+                                                carrera: { select: { nombre: true } },
+                                                ...SELECT_VISIBILIDAD_ESTUDIANTE
                                             }
                                         },
                                         empresa: {
@@ -465,7 +515,8 @@ const _obtenerBandejaPorPerfilCache = unstable_cache(
                                                 id: true,
                                                 nombre_comercial: true,
                                                 logo_url: true,
-                                                municipio: true
+                                                municipio: true,
+                                                ...SELECT_VISIBILIDAD_EMPRESA
                                             }
                                         }
                                     }
@@ -504,6 +555,10 @@ const _obtenerBandejaPorPerfilCache = unstable_cache(
             const contraparte = conv.participantes.find(p => p.perfilId !== perfilId);
             const ultimoMensaje = conv.mensajes[0] || null;
             const noLeidos = Math.max(0, conv.ultimaSecuencia - part.ultimaLecturaSecuencia);
+            // RN-GEN-05: la conversación es historial; si la otra cuenta ya no se muestra, queda como
+            // "Usuario no disponible": sin nombre, foto ni presencia, y sin poder responderle.
+            const mostrarParticipante = (p: (typeof conv.participantes)[number]) =>
+                p.perfilId === perfilId || perfilVisible(p.perfil);
 
             return {
                 id: conv.id,
@@ -518,7 +573,7 @@ const _obtenerBandejaPorPerfilCache = unstable_cache(
                 participantes: conv.participantes.map(p => ({
                     perfilId: p.perfilId,
                     ultimaLecturaSecuencia: p.ultimaLecturaSecuencia,
-                    ultimaLecturaAt: p.ultimaLecturaAt ? (p.ultimaLecturaAt instanceof Date ? p.ultimaLecturaAt.toISOString() : p.ultimaLecturaAt) : null
+                    ultimaLecturaAt: mostrarParticipante(p) ? aIso(p.ultimaLecturaAt) : null
                 })),
                 ultimoMensaje: ultimoMensaje ? {
                     cuerpo: ultimoMensaje.cuerpo,
@@ -526,12 +581,27 @@ const _obtenerBandejaPorPerfilCache = unstable_cache(
                     createdAt: ultimoMensaje.createdAt,
                     esMio: ultimoMensaje.emisorPerfilId === perfilId
                 } : null,
-                contraparte: contraparte ? {
+                // RN-CTA-19: sin contraparte, la cuenta del estudiante se borró ("Estudiante dado de baja")
+                contraparte: !contraparte ? {
+                    perfilId: null,
+                    disponible: false,
+                    dadoDeBaja: true,
+                    estudiante: null,
+                    empresa: null,
+                    ultimaLecturaAt: null
+                } : mostrarParticipante(contraparte) ? {
                     perfilId: contraparte.perfil.id,
+                    disponible: true,
                     estudiante: contraparte.perfil.estudiante,
                     empresa: contraparte.perfil.empresa,
-                    ultimaLecturaAt: contraparte.ultimaLecturaAt ? (contraparte.ultimaLecturaAt instanceof Date ? contraparte.ultimaLecturaAt.toISOString() : contraparte.ultimaLecturaAt) : null
-                } : null
+                    ultimaLecturaAt: aIso(contraparte.ultimaLecturaAt)
+                } : {
+                    perfilId: contraparte.perfil.id,
+                    disponible: false,
+                    estudiante: null,
+                    empresa: null,
+                    ultimaLecturaAt: null
+                }
             };
         });
     },
@@ -545,6 +615,7 @@ const _obtenerBandejaPorPerfilCache = unstable_cache(
  * (se invalida explícitamente al enviar/recibir mensajes).
  */
 export async function obtenerConversacionesBandejaAction() {
+    if (!estaEncendido("chat")) return [];
     const usuario = await getUsuarioAutenticado();
     if (!usuario) {
         return [];
@@ -564,6 +635,7 @@ export async function obtenerConversacionesBandejaAction() {
  * Se usa cuando queremos que el siguiente poll/server-action vea el cambio inmediatamente.
  */
 export async function invalidarCacheBandeja() {
+    if (!estaEncendido("chat")) return null;
     revalidateTag("chat-bandeja", "max");
 }
 
@@ -571,6 +643,7 @@ export async function invalidarCacheBandeja() {
  * Consulta unificada para inicializar y sincronizar el dock flotante de mensajería (estilo LinkedIn).
  */
 export async function obtenerEstadoMensajeriaFlotanteAction() {
+    if (!estaEncendido("chat")) return null;
     const usuario = await getUsuarioAutenticado();
     if (!usuario) return null;
 

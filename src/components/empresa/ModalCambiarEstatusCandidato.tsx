@@ -8,6 +8,10 @@ import { toast } from "sonner";
 import { EstatusPostulacion } from "@prisma/client";
 import { transicionesPostulacionPermitidas } from "@/lib/transicionesPostulacion";
 import { useScrollLock } from "@/hooks/useScrollLock";
+import { ETIQUETA_ESTATUS_POSTULACION } from "@/lib/vacanteEstatus";
+import { MAX_CARACTERES_MENSAJE_POSTULACION } from "@/lib/reglasPostulacion";
+import { AVISO_SELECCIONAR_FUERA_DE_JOBY, MENSAJES_PREDETERMINADOS, mensajeObligatorio } from "@/lib/postulaciones/textosDecision";
+import { AVISO_SIN_SELECCIONAR_EN_CORRECCIONES } from "@/lib/empresas/permisosEmpresa";
 
 const OPCIONES_DECISION = [
     EstatusPostulacion.EN_REVISION,
@@ -47,6 +51,8 @@ interface ModalCambiarEstatusCandidatoProps {
     nombreCandidato: string;
     estatusActual: EstatusPostulacion;
     versionActual: number;
+    /** RN-POS-06 (DEC-019): en correcciones la empresa no selecciona. */
+    puedeSeleccionar?: boolean;
     onClose: () => void;
     onSuccess: () => void;
 }
@@ -56,6 +62,7 @@ export default function ModalCambiarEstatusCandidato({
     nombreCandidato,
     estatusActual,
     versionActual,
+    puedeSeleccionar = true,
     onClose,
     onSuccess,
 }: ModalCambiarEstatusCandidatoProps) {
@@ -63,13 +70,17 @@ export default function ModalCambiarEstatusCandidato({
     const [isPending, startTransition] = useTransition();
     // Solo se ofrecen las transiciones permitidas desde el estatus actual.
     const opcionesDisponibles = OPCIONES_DECISION.filter((opcion) =>
-        transicionesPostulacionPermitidas(estatusActual).includes(opcion)
+        transicionesPostulacionPermitidas(estatusActual).includes(opcion) &&
+        (puedeSeleccionar || opcion !== EstatusPostulacion.ACEPTADA)
     );
     const [nuevoEstatus, setNuevoEstatus] = useState<EstatusPostulacion>(
         opcionesDisponibles[0] ?? EstatusPostulacion.EN_REVISION
     );
     const [mensajePublico, setMensajePublico] = useState("");
     const [notaInterna, setNotaInterna] = useState("");
+    // RN-POS-11 (DEC-030, DEC-040): obligatorio al seleccionar; opcional en «En revisión» y al rechazar
+    const obligatorio = mensajeObligatorio(nuevoEstatus);
+    const predeterminado = MENSAJES_PREDETERMINADOS[nuevoEstatus];
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -106,7 +117,7 @@ export default function ModalCambiarEstatusCandidato({
                     </button>
                     <p className="text-xs font-bold text-teal-400 uppercase tracking-widest mb-1">Gestión de Candidatura</p>
                     <h2 className="text-2xl font-black">{nombreCandidato}</h2>
-                    <p className="text-xs text-slate-400 mt-1">Estatus actual: <span className="font-bold text-white uppercase">{estatusActual}</span></p>
+                    <p className="text-xs text-slate-400 mt-1">Estatus actual: <span className="font-bold text-white">{ETIQUETA_ESTATUS_POSTULACION[estatusActual]}</span></p>
                 </div>
 
                 <form onSubmit={handleSubmit} className="p-8 space-y-6">
@@ -135,14 +146,27 @@ export default function ModalCambiarEstatusCandidato({
                                 );
                             })}
                         </div>
+                        {!puedeSeleccionar && (
+                            <p className="mt-3 text-xs font-semibold text-slate-500">{AVISO_SIN_SELECCIONAR_EN_CORRECCIONES}</p>
+                        )}
                     </div>
 
                     {/* Mensaje público para el estudiante */}
                     <div>
-                        <label className="text-xs font-black text-slate-400 uppercase tracking-widest block mb-1">
-                            Mensaje para el Estudiante <span className="text-slate-300 font-normal">(Visible en su portal y por email)</span>
+                        <label htmlFor="mensaje-estudiante" className="text-xs font-black text-slate-400 uppercase tracking-widest block mb-1">
+                            Mensaje para el Estudiante{" "}
+                            <span className={cn("font-bold normal-case tracking-normal", obligatorio ? "text-rose-500" : "text-slate-400")}>
+                                ({obligatorio ? "obligatorio" : "opcional"})
+                            </span>{" "}
+                            {/* RN-NOT-03 (KAN-43): «En revisión» solo va a su campana; seleccionar y rechazar, también por correo */}
+                            <span className="text-slate-300 font-normal">
+                                {nuevoEstatus === EstatusPostulacion.EN_REVISION ? "(Visible en su portal)" : "(Visible en su portal y por correo)"}
+                            </span>
                         </label>
                         <textarea
+                            id="mensaje-estudiante"
+                            required={obligatorio}
+                            maxLength={MAX_CARACTERES_MENSAJE_POSTULACION}
                             value={mensajePublico}
                             onChange={(e) => setMensajePublico(e.target.value)}
                             placeholder={
@@ -155,6 +179,11 @@ export default function ModalCambiarEstatusCandidato({
                             rows={3}
                             className="w-full text-xs p-4 bg-slate-50 border border-slate-200 rounded-2xl text-slate-800 focus:outline-none focus:border-teal-500 transition-colors"
                         />
+                        {predeterminado && (
+                            <p className="text-[11px] text-slate-500 mt-1.5">
+                                Si no escribes nada, Joby le enviará: «{predeterminado}».
+                            </p>
+                        )}
                     </div>
 
                     {/* Nota interna confidencial */}
@@ -171,12 +200,15 @@ export default function ModalCambiarEstatusCandidato({
                         />
                     </div>
 
-                    {/* Aviso de decisión final */}
+                    {/* Aviso de decisión final (RN-POS-08: al seleccionar, se sigue fuera de Joby) */}
                     {(nuevoEstatus === EstatusPostulacion.ACEPTADA || nuevoEstatus === EstatusPostulacion.RECHAZADA) && (
-                        <div className="p-3.5 bg-amber-50 rounded-2xl border border-amber-200 flex items-start gap-2.5 text-amber-800 text-[11px] leading-relaxed">
+                        <div role="note" className="p-3.5 bg-amber-50 rounded-2xl border border-amber-200 flex items-start gap-2.5 text-amber-800 text-[11px] leading-relaxed">
                             <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                             <span>
-                                <strong>Importante:</strong> Esta es una decisión definitiva en esta convocatoria. El estudiante recibirá una notificación por email con tus instrucciones.
+                                <strong>Importante:</strong>{" "}
+                                {nuevoEstatus === EstatusPostulacion.ACEPTADA
+                                    ? AVISO_SELECCIONAR_FUERA_DE_JOBY
+                                    : "Esta es una decisión definitiva en esta convocatoria. El estudiante recibirá una notificación por email."}
                             </span>
                         </div>
                     )}

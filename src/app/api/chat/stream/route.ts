@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { getSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { suscribirConversacion, suscribirPerfil } from "@/lib/chatPubSub";
+import { estaEncendido, responderFuncionApagada } from "@/lib/interruptores";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -14,6 +15,7 @@ export const runtime = "nodejs";
  *   (nuevos mensajes en cualquier chat, invitaciones de contacto recibidas/respondidas).
  */
 export async function GET(req: NextRequest) {
+    if (!estaEncendido("chat")) return responderFuncionApagada();
     const session = await getSession();
     if (!session?.userId) {
         return new Response("No autenticado", { status: 401 });

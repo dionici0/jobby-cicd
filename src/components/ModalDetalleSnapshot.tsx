@@ -13,18 +13,17 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useScrollLock } from "@/hooks/useScrollLock";
+import { formatearInstante } from "@/lib/fechasChetumal";
 
 interface ModalDetalleSnapshotProps {
     postulacion: {
-        id: number;
         createdAt: Date;
-        cv_url_snapshot: string | null;
-        perfil_snapshot: any;
-        vacante: {
-            titulo: string;
-            empresa: {
-                nombre_comercial: string;
-            };
+        /** RN-POS-05: lo que muestra este modal de la copia, y la dirección del CV; no la copia completa ni el PDF. */
+        envio: {
+            bio: string | null;
+            habilidades: string[];
+            idiomas: string[];
+            urlCV: string | null;
         };
     };
     onClose: () => void;
@@ -32,7 +31,7 @@ interface ModalDetalleSnapshotProps {
 
 export default function ModalDetalleSnapshot({ postulacion, onClose }: ModalDetalleSnapshotProps) {
     useScrollLock();
-    const snapshot = postulacion.perfil_snapshot || {};
+    const snapshot = postulacion.envio;
     
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-300">
@@ -54,7 +53,7 @@ export default function ModalDetalleSnapshot({ postulacion, onClose }: ModalDeta
                         <div>
                             <h2 className="text-2xl font-black leading-tight text-slate-900">Tu Snapshot de Postulación</h2>
                             <p className="text-slate-400 text-xs font-bold uppercase tracking-widest">
-                                Información congelada al {new Date(postulacion.createdAt).toLocaleString()}
+                                Información congelada al {formatearInstante(postulacion.createdAt, "fechaHora")}
                             </p>
                         </div>
                     </div>
@@ -79,10 +78,11 @@ export default function ModalDetalleSnapshot({ postulacion, onClose }: ModalDeta
                                     <p className="text-xs font-bold text-slate-400 uppercase tracking-tighter">Archivo PDF Inmutable</p>
                                 </div>
                             </div>
-                            {postulacion.cv_url_snapshot && (
+                            {snapshot.urlCV && (
                                 <a 
-                                    href={postulacion.cv_url_snapshot} 
+                                    href={snapshot.urlCV}
                                     target="_blank"
+                                    rel="noopener noreferrer"
                                     className="p-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl shadow-lg shadow-teal-100 transition-all flex items-center gap-2 font-black text-xs"
                                 >
                                     <Download className="w-4 h-4" />
@@ -117,11 +117,12 @@ export default function ModalDetalleSnapshot({ postulacion, onClose }: ModalDeta
                                     Habilidades
                                 </p>
                                 <div className="flex flex-wrap gap-2">
-                                    {snapshot.habilidades?.map((h: string, i: number) => (
+                                    {snapshot.habilidades.length === 0 && <span className="text-xs text-slate-400 italic">Sin habilidades registradas</span>}
+                                    {snapshot.habilidades.map((h, i) => (
                                         <span key={i} className="px-3 py-1.5 bg-white border border-slate-100 rounded-xl text-xs font-bold text-slate-700 shadow-sm">
                                             {h}
                                         </span>
-                                    )) || <span className="text-xs text-slate-400 italic">Sin habilidades registradas</span>}
+                                    ))}
                                 </div>
                             </div>
 
@@ -132,12 +133,13 @@ export default function ModalDetalleSnapshot({ postulacion, onClose }: ModalDeta
                                     Idiomas
                                 </p>
                                 <div className="flex flex-wrap gap-2">
-                                    {snapshot.idiomas?.map((l: string, i: number) => (
+                                    {snapshot.idiomas.length === 0 && <span className="text-xs text-slate-400 italic">Sin idiomas registrados</span>}
+                                    {snapshot.idiomas.map((l, i) => (
                                         <span key={i} className="px-3 py-1.5 bg-teal-50 border border-teal-100 rounded-xl text-xs font-bold text-teal-700 flex items-center gap-1.5">
                                             <div className="w-1.5 h-1.5 rounded-full bg-teal-400" />
                                             {l}
                                         </span>
-                                    )) || <span className="text-xs text-slate-400 italic">Sin idiomas registrados</span>}
+                                    ))}
                                 </div>
                             </div>
                         </div>

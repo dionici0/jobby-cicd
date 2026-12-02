@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import * as bcrypt from "bcryptjs";
+import { createHash } from "node:crypto";
 
 const prisma = new PrismaClient();
 
@@ -329,7 +330,6 @@ function datosEstudianteCreate(e: EstudianteFixture) {
         bio: "Estudiante stress para pruebas de carga.",
         municipio: "Othon P. Blanco",
         estado: "Quintana Roo",
-        cv_url: `data:application/pdf;base64,${PDF_BASE64_TINY}`,
         perfil_completado_at: new Date(),
         compartir_experiencia: true,
         compartir_proyectos: true,
@@ -354,9 +354,22 @@ function datosEstudianteUpdate(e: EstudianteFixture) {
         bio: "Estudiante stress para pruebas de carga.",
         municipio: "Othon P. Blanco",
         estado: "Quintana Roo",
-        cv_url: `data:application/pdf;base64,${PDF_BASE64_TINY}`,
         perfil_completado_at: new Date(),
     };
+}
+
+/** RN-POS-05 (DEC-042, KAN-42): el CV del perfil es un archivo de `ArchivoCV`, uno por estudiante y contenido. */
+async function asegurarCVStress(correo: string) {
+    const contenido = Buffer.from(PDF_BASE64_TINY, "base64");
+    const hash = createHash("sha256").update(contenido).digest("hex");
+    const estudiante = await prisma.estudiante.findFirstOrThrow({ where: { usuario: { correo } }, select: { id: true } });
+    const archivo = await prisma.archivoCV.upsert({
+        where: { estudianteId_hash: { estudianteId: estudiante.id, hash } },
+        update: {},
+        create: { estudianteId: estudiante.id, hash, contenido: new Uint8Array(contenido), tamano: contenido.length },
+        select: { id: true },
+    });
+    await prisma.estudiante.update({ where: { id: estudiante.id }, data: { cvArchivoId: archivo.id } });
 }
 
 async function cargarEstudiantes(): Promise<{ creados: number; actualizados: number }> {
@@ -373,7 +386,7 @@ async function cargarEstudiantes(): Promise<{ creados: number; actualizados: num
                     password_hash: passwordHash,
                     rol: "ESTUDIANTE",
                     verifiedAt: new Date(),
-                    activo: true,
+                    estadoCuenta: "ACTIVA",
                     aceptaTerminos: true,
                     terminosAceptadosAt: new Date(),
                     aceptaNotificacionesEmpleo: true,
@@ -388,7 +401,7 @@ async function cargarEstudiantes(): Promise<{ creados: number; actualizados: num
                     password_hash: passwordHash,
                     rol: "ESTUDIANTE",
                     verifiedAt: new Date(),
-                    activo: true,
+                    estadoCuenta: "ACTIVA",
                     aceptaTerminos: true,
                     terminosAceptadosAt: new Date(),
                     aceptaNotificacionesEmpleo: true,
@@ -397,6 +410,7 @@ async function cargarEstudiantes(): Promise<{ creados: number; actualizados: num
             });
             creados += 1;
         }
+        await asegurarCVStress(e.correo);
     }
     return { creados, actualizados };
 }
@@ -456,7 +470,7 @@ async function cargarEmpresas(): Promise<{ creadas: number; actualizadas: number
                     password_hash: passwordHash,
                     rol: "EMPRESA",
                     verifiedAt: new Date(),
-                    activo: true,
+                    estadoCuenta: "ACTIVA",
                     aceptaTerminos: true,
                     terminosAceptadosAt: new Date(),
                     aceptaNotificacionesEmpleo: true,
@@ -471,7 +485,7 @@ async function cargarEmpresas(): Promise<{ creadas: number; actualizadas: number
                     password_hash: passwordHash,
                     rol: "EMPRESA",
                     verifiedAt: new Date(),
-                    activo: true,
+                    estadoCuenta: "ACTIVA",
                     aceptaTerminos: true,
                     terminosAceptadosAt: new Date(),
                     aceptaNotificacionesEmpleo: true,

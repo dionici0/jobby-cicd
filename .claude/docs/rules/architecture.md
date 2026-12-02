@@ -3,7 +3,7 @@
 Applies to bolsa-trabajo (Next.js 16 App Router + React 19 client/server components).
 
 Stack: Next.js 16 (App Router, React Compiler) + React 19 + TypeScript 5, Prisma 6 (PostgreSQL),
-`zod`, Tailwind v4, shadcn/ui + Radix, `resend`, `jose` + `bcryptjs`. `@/` aliases `src/`.
+`zod`, Tailwind v4, shadcn/ui + Radix, ZeptoMail (email API), `jose` + `bcryptjs`. `@/` aliases `src/`.
 
 ## Layering
 
@@ -28,7 +28,7 @@ Stack: Next.js 16 (App Router, React Compiler) + React 19 + TypeScript 5, Prisma
   state/effects/browser APIs. Keep them as leaves; pass server data in as props.
 - **Server Actions** (`"use server"`, `src/actions/*`) are the write/mutation layer (see services.md).
 - **Route Handlers** (`src/app/api/**/route.ts`) are for things that aren't a page or a form submit:
-  AI endpoints (`cv-assistant`, `cv-optimize`, `perfil/importar-ia`), QR, smartwatch device linking,
+  AI endpoints (`cv-upload`, `cv-assistant`, `perfil/importar-ia`), QR, smartwatch device linking,
   and cron (`api/cron/*`).
 
 ## Directory map

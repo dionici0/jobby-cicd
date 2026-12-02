@@ -55,7 +55,12 @@ esac
 
 # Prisma schema
 case "$file_path" in
-  *prisma/schema.prisma) rules+=(services.md) ;;
+  *prisma/schema.prisma) rules+=(services.md spec.md) ;;
+esac
+
+# Business rules: the spec itself and the code that implements core behavior
+case "$file_path" in
+  */docs/spec/*|*/src/actions/*|*/src/lib/*) rules+=(spec.md) ;;
 esac
 
 # Tests

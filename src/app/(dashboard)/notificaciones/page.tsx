@@ -1,9 +1,10 @@
 import { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { TipoNotificacion } from "@prisma/client";
 import NotificacionesCliente from "@/components/notificaciones/NotificacionesCliente";
+import { leerNotificaciones, leerTipoNotificacion } from "@/lib/notificaciones/listaNotificaciones";
+import { estaEncendido } from "@/lib/interruptores";
 
 export const metadata: Metadata = {
     title: "Notificaciones | Joby UTCH",
@@ -23,81 +24,19 @@ export default async function NotificacionesPage({ searchParams }: Props) {
     }
 
     const { tipo, cursor } = await searchParams;
-    const tipoFiltro = tipo && Object.values(TipoNotificacion).includes(tipo as TipoNotificacion)
-        ? (tipo as TipoNotificacion)
-        : null;
+    const tipoFiltro = leerTipoNotificacion(tipo);
+    const { notificaciones: notificacionesFormateadas, siguienteCursor, total, noLeidas } =
+        await leerNotificaciones(usuario.id, { tipo: tipoFiltro, cursor });
 
-    const limite = 20;
-    const where = {
-        usuarioId: usuario.id,
-        ...(tipoFiltro ? { tipo: tipoFiltro } : {}),
-    };
-
-    const [notificaciones, total, noLeidas] = await Promise.all([
-        prisma.notificacion.findMany({
-            where,
-            take: limite + 1,
-            cursor: cursor ? { id: parseInt(cursor, 10) } : undefined,
-            skip: cursor ? 1 : 0,
-            orderBy: { createdAt: "desc" },
-            include: {
-                actorPerfil: {
-                    select: {
-                        id: true,
-                        estudiante: {
-                            select: {
-                                nombre: true,
-                                apellidoPaterno: true,
-                                foto_perfil_url: true,
-                            },
-                        },
-                        empresa: {
-                            select: {
-                                nombre_comercial: true,
-                                logo_url: true,
-                            },
-                        },
-                    },
-                },
-            },
-        }),
-        prisma.notificacion.count({ where: { usuarioId: usuario.id } }),
-        prisma.notificacion.count({ where: { usuarioId: usuario.id, leidaAt: null } }),
-    ]);
-
-    let siguienteCursor: number | null = null;
-    if (notificaciones.length > limite) {
-        const next = notificaciones.pop();
-        siguienteCursor = next ? next.id : null;
-    }
-
-    const notificacionesFormateadas = notificaciones.map(n => ({
-        id: n.id,
-        tipo: n.tipo,
-        titulo: n.titulo,
-        mensaje: n.mensaje,
-        enlace: n.enlace,
-        datos: n.datos,
-        leidaAt: n.leidaAt?.toISOString() ?? null,
-        createdAt: n.createdAt.toISOString(),
-        actor: n.actorPerfil
-            ? {
-                nombre: n.actorPerfil.estudiante
-                    ? `${n.actorPerfil.estudiante.nombre} ${n.actorPerfil.estudiante.apellidoPaterno}`
-                    : n.actorPerfil.empresa?.nombre_comercial ?? null,
-                avatar: n.actorPerfil.estudiante?.foto_perfil_url ?? n.actorPerfil.empresa?.logo_url ?? null,
-            }
-            : null,
-    }));
-
-    const filtros = [
+    // Con la comunidad apagada (RN-GEN-01) sus avisos no se muestran, así que tampoco sus filtros
+    const filtros = estaEncendido("comunidad") ? [
         { tipo: null, label: "Todas" },
         { tipo: TipoNotificacion.REACCION_PUBLICACION, label: "Reacciones" },
         { tipo: TipoNotificacion.COMENTARIO_PUBLICACION, label: "Comentarios" },
         { tipo: TipoNotificacion.RESPUESTA_COMENTARIO, label: "Respuestas" },
         { tipo: TipoNotificacion.SOLICITUD_SEGUIMIENTO, label: "Solicitudes" },
         { tipo: TipoNotificacion.COMPARTO_PUBLICACION, label: "Compartidos" },
-    ];
+    ] : [{ tipo: null, label: "Todas" }];
 
     return (
         <div className="max-w-3xl mx-auto px-4 py-8 space-y-6">

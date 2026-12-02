@@ -4,12 +4,13 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { toast } from "sonner";
-import { ChevronRight, MapPin, UserCircle, Briefcase } from "lucide-react";
+import { ChevronRight, MapPin, UserCircle, Briefcase, Phone } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { guardarPaso1 } from "@/actions/perfil"; 
 import { cn } from "@/lib/utils";
 
 import SelectorEstadoMunicipio from "@/components/SelectorEstadoMunicipio";
+import { EJEMPLO_TELEFONO, MENSAJE_TELEFONO_INVALIDO, validarTelefono } from "@/lib/telefonoContacto";
 import { JobyButton } from "@/components/joby";
 
 // 👇 Añadimos tipos_contrato al esquema
@@ -19,6 +20,8 @@ const paso1Schema = z.object({
     reubicacion: z.enum(["NO_DISPONIBLE", "DENTRO_DEL_ESTADO", "NACIONAL", "INTERNACIONAL"]),
     tipos_contrato: z.array(z.enum(["ESTADIA", "MEDIO_TIEMPO", "TIEMPO_COMPLETO"])).min(1, "Selecciona al menos una opción"),
     bio: z.string().max(500, "Máximo 500 caracteres").optional().nullable(),
+    // RN-POS-15 (DEC-037): opcional; formato abierto (México, Belice, …)
+    telefono: z.string().refine((valor) => validarTelefono(valor).ok, { message: MENSAJE_TELEFONO_INVALIDO }),
 });
 
 type FormValues = z.infer<typeof paso1Schema>;
@@ -39,7 +42,7 @@ export default function FormPaso1({ valoresIniciales }: { valoresIniciales: Form
         const idCarga = toast.loading("Guardando información...");
         const result = await guardarPaso1({
             ...data,
-            bio: data.bio || ""
+            bio: data.bio || "",
         });
 
         if (result?.error) {
@@ -78,6 +81,30 @@ export default function FormPaso1({ valoresIniciales }: { valoresIniciales: Form
                         <option value="NACIONAL">Nivel Nacional (Cualquier estado de México)</option>
                         <option value="INTERNACIONAL">Nivel Internacional (Dispuesto a salir del país)</option>
                     </select>
+                </div>
+            </div>
+
+            {/* RN-POS-15 (DEC-037): teléfono opcional; la empresa lo ve solo si te selecciona */}
+            <div className="bg-muted/30 p-5 rounded-2xl border border-border space-y-3">
+                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                    <Phone className="w-4 h-4 text-primary" /> Contacto
+                </h3>
+                <div className="space-y-1.5">
+                    <label htmlFor="perfil-telefono" className="text-sm font-medium text-gray-700">Teléfono de contacto (opcional)</label>
+                    <input
+                        id="perfil-telefono"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        maxLength={25}
+                        placeholder={EJEMPLO_TELEFONO}
+                        {...register("telefono")}
+                        className={cn("w-full rounded-lg border border-gray-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 outline-none bg-white", errors.telefono && "border-destructive")}
+                    />
+                    {errors.telefono && <p className="text-xs text-destructive">{errors.telefono.message}</p>}
+                    <p className="text-xs text-muted-foreground">
+                        Solo lo verá una empresa que te seleccione, junto con tu correo.
+                    </p>
                 </div>
             </div>
 

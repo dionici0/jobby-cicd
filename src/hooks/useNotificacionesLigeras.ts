@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { irAlLogin } from "@/lib/auth/irAlLogin";
 
 const LS_CHECK_KEY = "joby_notif_last_check";
 const LS_REV_KEY = "joby_notif_last_revision";
@@ -81,7 +82,10 @@ export function useNotificacionesLigeras() {
 
                 if (!res.ok) {
                     if (res.status === 401 || res.status === 403) {
-                        return; // Sesión no activa
+                        // RN-CTA-10: la sesión se cortó (cuenta desactivada o contraseña cambiada). El login
+                        // dice por qué; así una pestaña abierta no se queda sin aviso.
+                        irAlLogin("/login");
+                        return;
                     }
                     errorCount++;
                     const backoff = Math.min(90000, INTERVALO_BASE_MS * Math.pow(1.4, errorCount));

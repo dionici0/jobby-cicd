@@ -1,5 +1,5 @@
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
-import { empresaEditable } from "@/lib/transicionesEmpresa";
+import { empresaEditaPerfilPublico, exigePerfilPublicoCompleto } from "@/lib/transicionesEmpresa";
 import type { Empresa } from "@prisma/client";
 import { redirect } from "next/navigation";
 import FormPaso3Empresa from "./FormPaso3Empresa";
@@ -12,12 +12,13 @@ export default async function Paso3EmpresaPage() {
     });
 
     if (!usuario?.empresa) redirect("/login?tipo=empresa");
-    if (!usuario.verifiedAt) {
-        redirect(`/verificar-correo?email=${encodeURIComponent(usuario.correo)}`);
+    // DEC-014: el estado se lee de estadoCuenta
+    if (usuario.estadoCuenta === "PENDIENTE") {
+        redirect("/verificar-correo");
     }
 
     const empresa: Empresa = usuario.empresa;
-    if (!empresaEditable(empresa.estatus_verificacion)) {
+    if (!empresaEditaPerfilPublico(empresa.estatus_verificacion)) {
         redirect("/empresa/inicio?error=locked");
     }
 
@@ -39,6 +40,7 @@ export default async function Paso3EmpresaPage() {
                 valoresIniciales={valoresIniciales} 
                 empresa={empresa}
                 fotosActuales={empresa.fotos_empresa}
+                perfilCompleto={exigePerfilPublicoCompleto(empresa.estatus_verificacion)}
             />
         </div>
     );

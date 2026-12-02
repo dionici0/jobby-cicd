@@ -13,11 +13,11 @@ import AlertsInterceptor from "./AlertsInterceptor";
 import { toast } from "sonner";
 
 describe("AlertsInterceptor", () => {
-    it("explica el bloqueo por estado sin afirmar que PENDIENTE no es editable", () => {
+    it("RN-EMP-11 explica el bloqueo por estado sin decir que se pidan cambios a la administración", () => {
         render(<AlertsInterceptor />);
 
-        expect(toast.error).toHaveBeenCalledWith("Edici\u00f3n Bloqueada", {
-            description: "La edici\u00f3n no est\u00e1 disponible en el estado actual de tu empresa. Contacta a la administraci\u00f3n para solicitar cambios.",
+        expect(toast.error).toHaveBeenCalledWith("Edición no disponible", {
+            description: "Tu perfil no se puede editar en el estado actual de tu empresa. Si tienes dudas, comunícate con Vinculación de la UT Chetumal.",
         });
         expect(replace).toHaveBeenCalledWith("/empresa/inicio", { scroll: false });
     });

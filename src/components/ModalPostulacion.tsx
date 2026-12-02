@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import {
     X,
     FileText,
     Upload,
     ShieldCheck,
     Clock,
+    Phone,
     AlertTriangle,
     ChevronRight,
     Loader2,
@@ -16,15 +17,20 @@ import { cn } from "@/lib/utils";
 import { postularVacanteAction } from "@/actions/postulaciones";
 import { toast } from "sonner";
 import { useScrollLock } from "@/hooks/useScrollLock";
-import { esVacanteEstadiaProfesional, MENSAJE_AVISO_ESTADIA } from "@/lib/avisoEstadia";
+import { AVISO_CONTACTO_AL_POSTULAR } from "@/lib/postulaciones/contactoSeleccionado";
+import {
+    AVISO_CONFIRMAR_TRAMITES_ESTADIA, CAMPO_ACEPTA_TRAMITES_ESTADIA, esVacanteEstadiaProfesional, MENSAJE_AVISO_ESTADIA,
+} from "@/lib/avisoEstadia";
 import type { TipoContrato } from "@prisma/client";
+import { MAX_BYTES_ARCHIVO, ARCHIVO_MUY_GRANDE, TEXTO_MAX_ARCHIVO } from "@/lib/limitesSubida";
 
 interface ModalPostulacionProps {
     vacanteId: number;
     vacanteTitulo: string;
     empresaNombre: string;
     tieneCVPerfil: boolean;
-    tipoContrato?: TipoContrato;
+    /** RN-POS-16: con una estadía muestra el aviso y su casilla, también al editar. Obligatorio para no perderlo. */
+    tipoContrato: TipoContrato;
     isEdit?: boolean;
     onClose: () => void;
     onSuccess: () => void;
@@ -41,25 +47,26 @@ export default function ModalPostulacion({
     onSuccess
 }: ModalPostulacionProps) {
     useScrollLock();
+    const idTitulo = useId();
     const [isPending, startTransition] = useTransition();
     const [opcionCV, setOpcionCV] = useState<"perfil" | "nuevo">(tieneCVPerfil ? "perfil" : "nuevo");
     const [archivoNuevo, setArchivoNuevo] = useState<File | null>(null);
     const [aceptaTramitesEstadia, setAceptaTramitesEstadia] = useState(false);
 
-    const requiereAvisoEstadia = tipoContrato
-        ? esVacanteEstadiaProfesional({ tipo_contrato: tipoContrato })
-        : false;
+    const requiereAvisoEstadia = esVacanteEstadiaProfesional({ tipo_contrato: tipoContrato });
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
         if (requiereAvisoEstadia && !aceptaTramitesEstadia) {
-            return toast.error("Confirma que completarás los trámites de estadía antes de iniciar con la empresa.");
+            return toast.error(AVISO_CONFIRMAR_TRAMITES_ESTADIA);
         }
 
         const formData = new FormData();
         formData.append("vacanteId", vacanteId.toString());
         formData.append("opcionCV", opcionCV);
+        // RN-POS-16: el servidor también revisa la casilla de los trámites de estadía
+        if (requiereAvisoEstadia) formData.append(CAMPO_ACEPTA_TRAMITES_ESTADIA, "true");
 
         if (opcionCV === "nuevo") {
             if (!archivoNuevo) {
@@ -82,16 +89,23 @@ export default function ModalPostulacion({
 
     return (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-300">
-            <div className="bg-white rounded-[40px] w-full max-w-lg overflow-hidden shadow-2xl animate-in zoom-in-95 slide-in-from-bottom-4 duration-300 border border-white/20">
+            {/* HZ-101: el panel nunca pasa del alto de la pantalla; si no cabe, el formulario se desplaza por dentro */}
+            <div
+                role="dialog"
+                aria-labelledby={idTitulo}
+                className="bg-white rounded-[40px] w-full max-w-lg max-h-full flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 slide-in-from-bottom-4 duration-300 border border-white/20"
+            >
                 {/* Header */}
-                <div className="bg-gradient-to-br from-gray-900 to-gray-800 p-8 text-white relative h-32 flex flex-col justify-end">
-                    <button 
+                <div className="bg-gradient-to-br from-gray-900 to-gray-800 p-8 text-white relative h-32 shrink-0 flex flex-col justify-end">
+                    <button
+                        type="button"
                         onClick={onClose}
+                        aria-label="Cerrar"
                         className="absolute top-6 right-6 p-2 hover:bg-white/10 rounded-full transition-all"
                     >
                         <X className="w-5 h-5" />
                     </button>
-                    <h2 className="text-2xl font-black leading-tight">
+                    <h2 id={idTitulo} className="text-2xl font-black leading-tight">
                         {isEdit ? "Editar Postulación" : "Postularse a Vacante"}
                     </h2>
                     <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mt-1 truncate">
@@ -99,7 +113,7 @@ export default function ModalPostulacion({
                     </p>
                 </div>
 
-                <form onSubmit={handleSubmit} className="p-8">
+                <form onSubmit={handleSubmit} className="p-8 min-h-0 overflow-y-auto overscroll-contain">
                     {requiereAvisoEstadia && (
                         <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-3">
                             <div className="flex items-start gap-3">
@@ -158,7 +172,7 @@ export default function ModalPostulacion({
                                         Usar mi CV del perfil
                                     </p>
                                     <p className="text-xs font-bold text-gray-400">
-                                        {tieneCVPerfil ? "Snapshoot de tu archivo guardado" : "No tienes un CV guardado"}
+                                        {tieneCVPerfil ? "Se envía una copia del CV de tu perfil" : "No tienes un CV guardado"}
                                     </p>
                                 </div>
                                 <div className={cn(
@@ -190,7 +204,7 @@ export default function ModalPostulacion({
                                         <p className={cn("text-sm font-black", opcionCV === "nuevo" ? "text-teal-900" : "text-gray-700")}>
                                             Subir un CV específico
                                         </p>
-                                        <p className="text-xs font-bold text-gray-400">Sólo archivos PDF (máx. 5MB)</p>
+                                        <p className="text-xs font-bold text-gray-400">Sólo archivos PDF (máx. {TEXTO_MAX_ARCHIVO})</p>
                                     </div>
                                     <div className={cn(
                                         "w-6 h-6 rounded-full border-2 flex items-center justify-center",
@@ -205,7 +219,17 @@ export default function ModalPostulacion({
                                         <input 
                                             type="file" 
                                             accept=".pdf"
-                                            onChange={(e) => setArchivoNuevo(e.target.files?.[0] || null)}
+                                            onChange={(e) => {
+                                                const archivo = e.target.files?.[0] || null;
+                                                // HZ-113: se avisa antes de enviar, en lugar del error de Vercel
+                                                if (archivo && archivo.size > MAX_BYTES_ARCHIVO) {
+                                                    toast.error(ARCHIVO_MUY_GRANDE);
+                                                    e.target.value = "";
+                                                    setArchivoNuevo(null);
+                                                    return;
+                                                }
+                                                setArchivoNuevo(archivo);
+                                            }}
                                             className="block w-full text-xs text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-black file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100"
                                         />
                                     </div>
@@ -219,7 +243,7 @@ export default function ModalPostulacion({
                         <div className="flex items-start gap-3">
                             <ShieldCheck className="w-5 h-5 text-teal-600 shrink-0 mt-0.5" />
                             <div>
-                                <p className="text-xs font-black text-gray-800 uppercase tracking-tighter">Snapshoot Inmutable</p>
+                                <p className="text-xs font-black text-gray-800 uppercase tracking-tighter">Copia fija de tu postulación</p>
                                 <p className="text-[10px] font-bold text-gray-500 leading-tight">
                                     Tu perfil y CV se «congelarán» para esta empresa. Si editas tu perfil general después de postularte, la empresa seguirá viendo esta versión.
                                 </p>
@@ -232,6 +256,14 @@ export default function ModalPostulacion({
                                 <p className="text-[10px] font-bold text-gray-500 leading-tight">
                                     Tendrás **5 minutos** para cancelar o modificar tu solicitud. Pasado ese tiempo, el envío será definitivo.
                                 </p>
+                            </div>
+                        </div>
+                        {/* RN-POS-15 (DEC-037) */}
+                        <div className="flex items-start gap-3">
+                            <Phone className="w-5 h-5 text-teal-600 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="text-xs font-black text-gray-800 uppercase tracking-tighter">Tus datos de contacto</p>
+                                <p className="text-[10px] font-bold text-gray-500 leading-tight">{AVISO_CONTACTO_AL_POSTULAR}</p>
                             </div>
                         </div>
                     </div>

@@ -8,6 +8,9 @@ import {
     marcarTodasNotificacionesLeidasAction,
 } from "@/actions/notificaciones";
 import { toast } from "sonner";
+import { formatearInstante } from "@/lib/fechasChetumal";
+import { abrirEnlaceNotificacion } from "@/lib/notificaciones/enlace";
+import { avisarCambioNotificaciones } from "./campana";
 
 interface NotificacionItem {
     id: number;
@@ -63,11 +66,10 @@ export default function NotificacionesCliente({
                 setItems(prev =>
                     prev.map(i => (i.id === n.id ? { ...i, leidaAt: new Date().toISOString() } : i))
                 );
+                avisarCambioNotificaciones();
             }
         }
-        if (n.enlace) {
-            router.push(n.enlace);
-        }
+        abrirEnlaceNotificacion(n.enlace, (ruta) => router.push(ruta));
     }
 
     const handleCargarMas = async () => {
@@ -99,6 +101,8 @@ export default function NotificacionesCliente({
         const res = await marcarTodasNotificacionesLeidasAction();
         if (res.ok) {
             setItems(prev => prev.map(i => ({ ...i, leidaAt: i.leidaAt ?? new Date().toISOString() })));
+            // La campana se actualiza sin esperar su siguiente consulta
+            avisarCambioNotificaciones();
             toast.success("Todas marcadas como leídas.");
         } else {
             toast.error(res.error || "No se pudieron marcar.");
@@ -113,7 +117,7 @@ export default function NotificacionesCliente({
                     No hay notificaciones {tipoFiltro ? "de este tipo" : ""}
                 </p>
                 <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
-                    Las nuevas reacciones, comentarios y solicitudes aparecerán aquí.
+                    Tus avisos nuevos aparecerán aquí.
                 </p>
             </div>
         );
@@ -166,13 +170,7 @@ export default function NotificacionesCliente({
                                     {n.mensaje}
                                 </p>
                                 <p className="text-[10px] text-stone-400 mt-1">
-                                    {new Date(n.createdAt).toLocaleString("es-MX", {
-                                        day: "numeric",
-                                        month: "short",
-                                        year: "numeric",
-                                        hour: "2-digit",
-                                        minute: "2-digit",
-                                    })}
+                                    {formatearInstante(n.createdAt, "fechaHora")}
                                 </p>
                             </div>
                         </button>

@@ -5,6 +5,16 @@ import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { obtenerOCrearPerfilComunidad, existeBloqueoBilateral } from "@/actions/comunidad/helpers";
 import { revalidatePath } from "next/cache";
 import { detectarEsPdfPorBytes, detectarTipoImagenPorBytes } from "@/lib/fileSecurity";
+import {
+    AVISO_CUENTA_NO_DISPONIBLE,
+    SELECT_VISIBILIDAD_EMPRESA,
+    SELECT_VISIBILIDAD_ESTUDIANTE,
+    USUARIO_NO_DISPONIBLE,
+    perfilVisible,
+    SELECT_VISIBILIDAD_PERFIL,
+} from "@/lib/cuentas/visibilidad";
+import { MAX_BYTES_ARCHIVO, ARCHIVO_MUY_GRANDE } from "@/lib/limitesSubida";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
 
 export interface SubirDocumentoInput {
     titulo: string;
@@ -15,6 +25,7 @@ export interface SubirDocumentoInput {
  * Obtiene la lista de documentos subidos por el estudiante ("Mis Documentos").
  */
 export async function obtenerMisDocumentosAction() {
+    if (!estaEncendido("chat")) return [];
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return [];
@@ -31,10 +42,12 @@ export async function obtenerMisDocumentosAction() {
                 include: {
                     beneficiario: {
                         include: {
+                            estudiante: { select: SELECT_VISIBILIDAD_ESTUDIANTE },
                             empresa: {
                                 select: {
                                     id: true,
-                                    nombre_comercial: true
+                                    nombre_comercial: true,
+                                    ...SELECT_VISIBILIDAD_EMPRESA
                                 }
                             }
                         }
@@ -45,13 +58,27 @@ export async function obtenerMisDocumentosAction() {
         orderBy: { createdAt: "desc" }
     });
 
-    return documentos;
+    // RN-GEN-05: quién tiene acceso al documento es historial; una cuenta que ya no se muestra
+    // aparece como "Usuario no disponible" (el estudiante puede seguir revocándole el acceso).
+    return documentos.map(documento => ({
+        ...documento,
+        permisos: documento.permisos.map(permiso => perfilVisible(permiso.beneficiario) ? permiso : {
+            ...permiso,
+            beneficiario: {
+                id: permiso.beneficiario.id,
+                disponible: false,
+                estudiante: null,
+                empresa: permiso.beneficiario.empresa ? { nombre_comercial: USUARIO_NO_DISPONIBLE } : null
+            }
+        })
+    }));
 }
 
 /**
  * Sube un nuevo documento al repositorio personal del estudiante.
  */
 export async function subirDocumentoEstudianteAction(formData: FormData) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "Solo los estudiantes pueden subir documentos a su biblioteca." };
@@ -82,9 +109,9 @@ export async function subirDocumentoEstudianteAction(formData: FormData) {
         return { success: false, error: "Formato no permitido. Solo se aceptan PDF, DOCX, PNG o JPG." };
     }
 
-    const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
-    if (file.size > MAX_SIZE) {
-        return { success: false, error: "El archivo no debe exceder 5 MB." };
+    // HZ-113: 4 MB, por el tope de 4.5 MB de Vercel por petición
+    if (file.size > MAX_BYTES_ARCHIVO) {
+        return { success: false, error: ARCHIVO_MUY_GRANDE };
     }
 
     try {
@@ -136,6 +163,7 @@ export async function subirDocumentoEstudianteAction(formData: FormData) {
  * Desactiva (soft-delete) un documento de la biblioteca personal del estudiante.
  */
 export async function eliminarDocumentoEstudianteAction(input: { documentoId: number }) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "No autorizado." };
@@ -180,6 +208,7 @@ export async function eliminarDocumentoEstudianteAction(input: { documentoId: nu
  * IMPORTANTE: No toca snapshots de postulaciones previas.
  */
 export async function compartirDocumentoEnChatAction(input: { documentoId: number; conversacionId: number }) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "Solo los estudiantes pueden compartir documentos desde su biblioteca." };
@@ -202,7 +231,7 @@ export async function compartirDocumentoEnChatAction(input: { documentoId: numbe
     // Verificar conversación
     const conversacion = await prisma.conversacion.findUnique({
         where: { id: input.conversacionId },
-        include: { participantes: true }
+        include: { participantes: { include: { perfil: { select: SELECT_VISIBILIDAD_PERFIL } } } }
     });
 
     if (!conversacion || conversacion.estatus !== "ACTIVA") {
@@ -217,6 +246,11 @@ export async function compartirDocumentoEnChatAction(input: { documentoId: numbe
     const contraparte = conversacion.participantes.find(p => p.perfilId !== perfilInfo.perfil.id);
     if (!contraparte) {
         return { success: false, error: "No se identificó a la empresa participante." };
+    }
+
+    // RN-GEN-05: no se comparte nada con una cuenta que ya no se muestra.
+    if (!perfilVisible(contraparte.perfil)) {
+        return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
     }
 
     // Verificar bloqueo
@@ -299,6 +333,7 @@ export async function compartirDocumentoEnChatAction(input: { documentoId: numbe
  * Garantía de producto: Revocar este permiso NUNCA altera ni destruye el snapshot de una postulación.
  */
 export async function revocarPermisoDocumentoAction(input: { permisoId: number }) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario) {
         return { success: false, error: "No autorizado." };
@@ -347,6 +382,7 @@ export async function revocarPermisoDocumentoAction(input: { permisoId: number }
  * Valida si el usuario actual tiene autorización legal y activa para descargar o visualizar un documento compartido en chat.
  */
 export async function validarDescargaDocumentoAction(input: { permisoId: number }) {
+    if (!estaEncendido("chat")) return { autorizado: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario) {
         return { autorizado: false, error: "Debe iniciar sesión para descargar documentos." };
@@ -363,7 +399,8 @@ export async function validarDescargaDocumentoAction(input: { permisoId: number 
             documento: true,
             conversacion: {
                 include: { participantes: true }
-            }
+            },
+            otorgadoPor: { select: SELECT_VISIBILIDAD_PERFIL }
         }
     });
 
@@ -396,6 +433,11 @@ export async function validarDescargaDocumentoAction(input: { permisoId: number 
 
     if (permiso.conversacion.estatus !== "ACTIVA") {
         return { autorizado: false, error: "La conversación ya no se encuentra activa." };
+    }
+
+    // RN-GEN-05: el documento de una cuenta que ya no se muestra deja de verse.
+    if (!perfilVisible(permiso.otorgadoPor)) {
+        return { autorizado: false, error: AVISO_CUENTA_NO_DISPONIBLE };
     }
 
     // Verificar que no haya bloqueo

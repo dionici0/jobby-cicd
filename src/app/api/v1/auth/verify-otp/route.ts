@@ -1,21 +1,27 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
 import { signSessionToken } from "@/lib/session";
+import { registroDelAcceso } from "@/lib/registro/accesoPendiente";
+import { comprobarCodigo } from "@/lib/registro/codigoVerificacion";
+import { prisma } from "@/lib/prisma";
+import { SELECT_DATOS_ACADEMICOS, datosAcademicos } from "@/lib/estudiantes/datosAcademicos";
 
 export const dynamic = "force-dynamic";
 
+const SIN_ACCESO = "Inicia sesión para terminar de verificar tu correo.";
+
 /**
  * POST /api/v1/auth/verify-otp — Verifica el código de 6 dígitos y devuelve JWT.
- * Misma lógica que verificarOTPAction (web) adaptada a móvil.
+ * Misma lógica que verificarOTPAction (web) adaptada a móvil. Pide el `tokenVerificacion` que da el
+ * login, no el correo (HZ-93), y el código deja de servir al quinto intento fallido (RN-CTA-04).
  */
 export async function POST(request: Request) {
     try {
         const body = await request.json().catch(() => null);
         const parsed = z
             .object({
-                email: z.string().email("Correo inválido"),
-                otp: z.string().min(6, "Código inválido").max(6, "Código inválido"),
+                tokenVerificacion: z.string({ message: SIN_ACCESO }).min(1, SIN_ACCESO),
+                otp: z.string().trim().length(6, "Código inválido"),
             })
             .safeParse(body);
         if (!parsed.success) {
@@ -24,88 +30,29 @@ export async function POST(request: Request) {
                 { status: 400 }
             );
         }
-        const { email, otp } = parsed.data;
+        const { tokenVerificacion, otp } = parsed.data;
 
-        const user = await prisma.user.findUnique({
-            where: { correo: email },
-            include: {
-                estudiante: {
-                    include: {
-                        carrera: true,
-                        universidad: true,
-                    },
-                },
-                empresa: true,
-            },
-        });
-        if (!user) return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
-        if (user.verifiedAt) {
-            return NextResponse.json({ error: "Este correo ya está verificado." }, { status: 400 });
-        }
-        if (!user.otpCode || user.otpCode !== otp) {
-            return NextResponse.json({ error: "El código es incorrecto." }, { status: 400 });
-        }
-        if (!user.otpExpiresAt || new Date() > user.otpExpiresAt) {
-            await prisma.user.update({
-                where: { id: user.id },
-                data: { otpCode: null, otpExpiresAt: null },
-            });
+        const user = await registroDelAcceso(tokenVerificacion, "app");
+        if (!user) return NextResponse.json({ error: SIN_ACCESO }, { status: 401 });
+
+        const resultado = await comprobarCodigo(user, otp);
+        if (!resultado.ok) {
             return NextResponse.json(
-                { error: "El código ha expirado. Solicita uno nuevo." },
-                { status: 400 }
+                { error: resultado.error, agotado: resultado.agotado ?? false },
+                { status: resultado.agotado ? 429 : 400 }
             );
         }
 
-        await prisma.user.update({
+        const token = await signSessionToken(user.id, user.sesionVersion);
+        // f502330: igual que el inicio de sesión, la respuesta trae al usuario y, si es estudiante, sus datos académicos
+        const cuenta = await prisma.user.findUnique({
             where: { id: user.id },
-            data: {
-                verifiedAt: new Date(),
-                otpCode: null,
-                otpExpiresAt: null,
-                intentos_reenvio: 0,
-                ultimo_reenvio_at: null,
+            select: {
+                correo: true,
+                estudiante: { select: SELECT_DATOS_ACADEMICOS },
+                empresa: { select: { nombre_comercial: true } },
             },
         });
-
-        const token = await signSessionToken(user.id);
-
-        const tipoPeriodoTexto = user.estudiante?.universidad?.tipo_periodo
-            ? user.estudiante.universidad.tipo_periodo.toLowerCase()
-            : "cuatrimestre";
-
-        const estudianteData = user.estudiante
-            ? {
-                  id: user.estudiante.id,
-                  nombre: user.estudiante.nombre,
-                  apellidoPaterno: user.estudiante.apellidoPaterno,
-                  apellidoMaterno: user.estudiante.apellidoMaterno,
-                  nombreCompleto: `${user.estudiante.nombre} ${user.estudiante.apellidoPaterno}${
-                      user.estudiante.apellidoMaterno ? ` ${user.estudiante.apellidoMaterno}` : ""
-                  }`.trim(),
-                  matricula: user.estudiante.matricula,
-                  periodo_academico: user.estudiante.periodo_academico,
-                  periodo_academico_texto: user.estudiante.periodo_academico
-                      ? `${user.estudiante.periodo_academico}° ${tipoPeriodoTexto}`
-                      : null,
-                  carrera: user.estudiante.carrera
-                      ? {
-                            id: user.estudiante.carrera.id,
-                            nombre: user.estudiante.carrera.nombre,
-                        }
-                      : null,
-                  universidad: user.estudiante.universidad
-                      ? {
-                            id: user.estudiante.universidad.id,
-                            nombre: user.estudiante.universidad.nombre,
-                            siglas: user.estudiante.universidad.siglas,
-                            tipo_periodo: user.estudiante.universidad.tipo_periodo,
-                        }
-                      : null,
-                  foto_perfil_url: user.estudiante.foto_perfil_url,
-                  estatus_academico: user.estudiante.estatus_academico,
-              }
-            : null;
-
         return NextResponse.json({
             success: true,
             token,
@@ -114,12 +61,11 @@ export async function POST(request: Request) {
             rol: user.rol,
             usuario: {
                 id: user.id,
-                correo: user.correo,
-                nombre:
-                    user.estudiante
-                        ? `${user.estudiante.nombre} ${user.estudiante.apellidoPaterno}`
-                        : user.empresa?.nombre_comercial ?? null,
-                estudiante: estudianteData,
+                correo: cuenta?.correo ?? user.correo,
+                nombre: cuenta?.estudiante
+                    ? `${cuenta.estudiante.nombre} ${cuenta.estudiante.apellidoPaterno}`
+                    : cuenta?.empresa?.nombre_comercial ?? null,
+                estudiante: cuenta?.estudiante ? datosAcademicos(cuenta.estudiante) : null,
             },
         });
     } catch (error) {

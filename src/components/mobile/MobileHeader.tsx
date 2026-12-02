@@ -34,7 +34,7 @@ interface MobileHeaderProps {
 export function MobileHeader({
     title,
     showBack,
-    backHref = "/m/comunidad",
+    backHref = "/m/vacantes",
     right,
     variant = "solid",
     className,

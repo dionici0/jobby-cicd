@@ -18,7 +18,10 @@ vi.mock("@/components/DashboardShellEmpresa", () => ({
 }));
 vi.mock("./paso-1/FormPaso1Empresa", () => ({ default: () => <div>Formulario legal</div> }));
 vi.mock("./paso-2/FormPaso2Empresa", () => ({ default: () => <div>Formulario contacto</div> }));
-vi.mock("./paso-3/FormPaso3Empresa", () => ({ default: () => <div>Formulario marketing</div> }));
+vi.mock("./paso-3/FormPaso3Empresa", () => ({
+    default: ({ perfilCompleto }: { perfilCompleto?: boolean }) => <div>Formulario marketing{perfilCompleto ? " (verificada)" : ""}</div>,
+}));
+vi.mock("./paso-2/FormTelefonoEmpresa", () => ({ default: () => <div>Formulario teléfono</div> }));
 
 import DashboardLayout from "@/app/empresa/(dashboard)/layout";
 import EditarLayout from "./layout";
@@ -36,24 +39,25 @@ const empresa: Empresa = {
     nombre: "Ana", apellidoPaterno: "Perez", apellidoMaterno: null,
     cargo_contacto: "Reclutadora", telefono_contacto: null,
     contactoAutorizado: true, contactoAutorizadoAt: new Date("2026-09-01"),
-    fotos_empresa: [], estatus_verificacion: "SIN_ENVIAR", motivo_rechazo: null,
+    fotos_empresa: [], estatus_verificacion: "SIN_ENVIAR", motivo_rechazo: null, primeraAprobacionAt: null, estatusAntesDeSuspension: null, suspendidaAt: null, solicitudEnviadaAt: null, resumenPostulacionesHasta: null,
     createdAt: new Date("2026-09-01"), updatedAt: new Date("2026-09-01"),
 };
 const cuenta: User & { estudiante: null; admin: null } = {
     id: 7, correo: "empresa+otp@example.test", password_hash: "hash-de-prueba",
-    rol: "EMPRESA", activo: true, verifiedAt: new Date("2026-09-01"),
-    otpCode: null, otpExpiresAt: null, ultimo_reenvio_at: null, intentos_reenvio: 0,
+    rol: "EMPRESA", estadoCuenta: "ACTIVA" as const, estadoCuentaAt: new Date("2026-01-01T00:00:00Z"), estadoCuentaMotivo: null, estadoCuentaPorId: null, sesionVersion: 0, verifiedAt: new Date("2026-09-01"),
+    otpCode: null, otpExpiresAt: null, ultimo_reenvio_at: null, intentos_reenvio: 0, intentos_otp_fallidos: 0,
     deletedAt: null, scheduledDeletionAt: null,
     aceptaTerminos: true, terminosAceptadosAt: new Date("2026-09-01"), aceptaNotificacionesEmpleo: false,
     createdAt: new Date("2026-09-01"), updatedAt: new Date("2026-09-01"),
     estudiante: null, admin: null,
 };
+// RN-EMP-11: la aprobada entra a editar su perfil público; sus datos de verificación se ven sin editar
 const entradas = [
-    { nombre: "DashboardLayout", edicion: false, contenido: "Contenido", ejecutar: () => DashboardLayout({ children: <p>Contenido</p> }) },
-    { nombre: "EditarLayout", edicion: true, contenido: "Contenido", ejecutar: () => EditarLayout({ children: <p>Contenido</p> }) },
-    { nombre: "Paso1Page", edicion: true, contenido: "Formulario legal", ejecutar: Paso1Page },
-    { nombre: "Paso2Page", edicion: true, contenido: "Formulario contacto", ejecutar: Paso2Page },
-    { nombre: "Paso3Page", edicion: true, contenido: "Formulario marketing", ejecutar: Paso3Page },
+    { nombre: "DashboardLayout", edicion: false, contenido: "Contenido", contenidoAprobada: "Contenido", ejecutar: () => DashboardLayout({ children: <p>Contenido</p> }) },
+    { nombre: "EditarLayout", edicion: true, contenido: "Contenido", contenidoAprobada: "Contenido", ejecutar: () => EditarLayout({ children: <p>Contenido</p> }) },
+    { nombre: "Paso1Page", edicion: true, contenido: "Formulario legal", contenidoAprobada: /Tu empresa ya está verificada\. Para cambiar la razón social/, ejecutar: Paso1Page },
+    { nombre: "Paso2Page", edicion: true, contenido: "Formulario contacto", contenidoAprobada: "Formulario teléfono", ejecutar: Paso2Page },
+    { nombre: "Paso3Page", edicion: true, contenido: "Formulario marketing", contenidoAprobada: "Formulario marketing (verificada)", ejecutar: Paso3Page },
 ];
 
 beforeEach(() => {
@@ -68,12 +72,13 @@ beforeEach(() => {
 describe.each(entradas)("Autorizacion de $nombre", (entrada) => {
     it.each([
         [EstatusEmpresa.SIN_ENVIAR, true],
-        [EstatusEmpresa.PENDIENTE, true],
+        // RN-EMP-13 (DEC-016): en revisión la empresa no edita
+        [EstatusEmpresa.PENDIENTE, false],
         [EstatusEmpresa.REQUIERE_CAMBIOS, true],
-        [EstatusEmpresa.APROBADA, false],
+        [EstatusEmpresa.APROBADA, "aprobada"],
         [EstatusEmpresa.RECHAZADA, false],
         [EstatusEmpresa.SUSPENDIDA, false],
-    ])("respeta D-05 para %s sin bloquear la consulta del dashboard", async (estatus, editable) => {
+    ])("respeta D-05 y RN-EMP-11 para %s sin bloquear la consulta del dashboard", async (estatus, editable) => {
         const datos = { ...empresa, estatus_verificacion: estatus, constanciaFiscal: null };
         const usuario = { ...cuenta, empresa: datos };
         vi.mocked(prisma.user.findUnique).mockResolvedValue(usuario);
@@ -84,20 +89,20 @@ describe.each(entradas)("Autorizacion de $nombre", (entrada) => {
             expect(prisma.empresa.findUnique).not.toHaveBeenCalled();
         } else {
             render(await entrada.ejecutar());
-            expect(screen.getByText(entrada.contenido)).toBeInTheDocument();
+            expect(screen.getByText(editable === "aprobada" ? entrada.contenidoAprobada : entrada.contenido)).toBeInTheDocument();
         }
         expect(prisma.user.findUnique).toHaveBeenCalledWith({
             where: { id: cuenta.id },
             select: {
-                id: true, correo: true, rol: true, activo: true, verifiedAt: true, deletedAt: true,
+                id: true, correo: true, rol: true, estadoCuenta: true, verifiedAt: true, deletedAt: true,
                 estudiante: true, empresa: true, admin: true,
             },
         });
     });
 
     it.each([
-        { caso: "inactiva", cambios: { activo: false } },
-        { caso: "eliminada", cambios: { deletedAt: new Date("2026-09-01") } },
+        { caso: "inactiva", cambios: { estadoCuenta: "DESACTIVADA" as const } },
+        { caso: "eliminada", cambios: { deletedAt: new Date("2026-09-01"), estadoCuenta: "BAJA_SOLICITADA" as const } },
         { caso: "rol ESTUDIANTE", cambios: { rol: RolUsuario.ESTUDIANTE } },
         { caso: "rol ADMIN", cambios: { rol: RolUsuario.ADMIN } },
     ])("rechaza cuenta $caso antes de redirigir a OTP", async ({ cambios }) => {
@@ -123,10 +128,10 @@ describe.each(entradas)("Autorizacion de $nombre", (entrada) => {
     });
 
     it("mantiene la redireccion OTP antes del bloqueo por estado", async () => {
-        const usuario = { ...cuenta, verifiedAt: null, empresa: { ...empresa, estatus_verificacion: EstatusEmpresa.APROBADA } };
+        const usuario = { ...cuenta, verifiedAt: null, estadoCuenta: "PENDIENTE" as const, empresa: { ...empresa, estatus_verificacion: EstatusEmpresa.APROBADA } };
         vi.mocked(prisma.user.findUnique).mockResolvedValue(usuario);
 
-        await expect(entrada.ejecutar()).rejects.toThrow("/verificar-correo?email=empresa%2Botp%40example.test");
+        await expect(entrada.ejecutar()).rejects.toThrow(/^\/verificar-correo$/);
         expect(prisma.empresa.findUnique).not.toHaveBeenCalled();
     });
 });
@@ -141,8 +146,54 @@ describe("Paso1Page y constancia fiscal", () => {
     });
 
     it("recomprueba el estado al leer el expediente antes de mostrar el formulario", async () => {
-        const datos = { ...empresa, estatus_verificacion: EstatusEmpresa.APROBADA, constanciaFiscal: null };
+        const datos = { ...empresa, estatus_verificacion: EstatusEmpresa.SUSPENDIDA, constanciaFiscal: null };
         vi.mocked(prisma.empresa.findUnique).mockResolvedValue(datos);
         await expect(Paso1Page()).rejects.toThrow("/empresa/inicio?error=locked");
+    });
+});
+
+describe("RN-EMP-11 la aprobada ve sus datos de verificación sin editarlos (DEC-017)", () => {
+    const aprobada = { ...empresa, estatus_verificacion: EstatusEmpresa.APROBADA, telefono_contacto: "9831234567" };
+
+    beforeEach(() => {
+        const usuario = { ...cuenta, empresa: aprobada };
+        vi.mocked(prisma.user.findUnique).mockResolvedValue(usuario);
+    });
+
+    it("RN-EMP-11 el Paso 1 muestra los datos legales, sin la CSF ni el formulario, y lleva al Paso 2", async () => {
+        render(await Paso1Page());
+        expect(screen.getByText("EPT010101AAA")).toBeInTheDocument();
+        expect(screen.queryByText("Formulario legal")).not.toBeInTheDocument();
+        expect(screen.getByText(/comunícate con Vinculación de la UT Chetumal/)).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: /Siguiente/ })).toHaveAttribute("href", "/empresa/perfil-empresa/editar/paso-2");
+        expect(prisma.empresa.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("RN-EMP-11 el Paso 2 muestra el contacto sin editar y enlaza a «Cuenta» para cambiar de responsable", async () => {
+        render(await Paso2Page());
+        expect(screen.getByText("Ana Perez")).toBeInTheDocument();
+        expect(screen.getByText("Reclutadora")).toBeInTheDocument();
+        expect(screen.queryByText("Formulario contacto")).not.toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Ir a «Cuenta»" })).toHaveAttribute("href", "/empresa/cuenta");
+    });
+
+    it("RN-EMP-11 el título dice «Editar perfil» en lugar de «Completa tu Perfil Empresarial»", async () => {
+        render(await EditarLayout({ children: <p>Contenido</p> }));
+        expect(screen.getByRole("heading", { name: "Editar perfil" })).toBeInTheDocument();
+    });
+});
+
+describe("DEC-092 aviso de que los cambios al perfil público quedan registrados", () => {
+    it.each([
+        { caso: "ya fue aprobada (aunque ahora esté en correcciones)", primeraAprobacionAt: new Date("2026-10-01"), estatus: EstatusEmpresa.REQUIERE_CAMBIOS, avisa: true },
+        { caso: "nunca fue aprobada", primeraAprobacionAt: null, estatus: EstatusEmpresa.SIN_ENVIAR, avisa: false },
+    ])("DEC-092 la empresa que $caso: avisa=$avisa", async ({ primeraAprobacionAt, estatus, avisa }) => {
+        const datos = { ...empresa, estatus_verificacion: estatus, primeraAprobacionAt };
+        const usuario = { ...cuenta, empresa: datos };
+        vi.mocked(prisma.user.findUnique).mockResolvedValue(usuario);
+
+        render(await EditarLayout({ children: <p>Contenido</p> }));
+
+        expect(screen.queryByText("Los cambios a tu perfil público quedan registrados para la escuela.") !== null).toBe(avisa);
     });
 });

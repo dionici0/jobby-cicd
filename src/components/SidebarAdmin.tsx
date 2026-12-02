@@ -3,7 +3,7 @@
 import { logoutAdminAction } from "@/actions/auth";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Building2, Users, LogOut, Settings } from "lucide-react";
+import { LayoutDashboard, Building2, Users, LogOut, Settings, GraduationCap, Briefcase, Inbox } from "lucide-react";
 
 interface SidebarAdminProps {
     admin: {
@@ -65,6 +65,24 @@ export default function SidebarAdmin({ admin, onClose }: SidebarAdminProps) {
                 <Link href="/admin/empresas" className={`flex items-center gap-3 p-3.5 rounded-xl font-medium transition-all ${pathname?.startsWith('/admin/empresas') ? 'text-primary-foreground bg-primary shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50 group'}`}>
                     <Building2 className={`w-5 h-5 ${pathname?.startsWith('/admin/empresas') ? 'text-white' : 'text-gray-400 group-hover:text-gray-600 transition-colors'}`} />
                     Gestión de Empresas
+                </Link>
+
+                {/* DEC-046: lista de vacantes con «Retirar» (RN-ADM-06) */}
+                <Link href="/admin/vacantes" className={`flex items-center gap-3 p-3.5 rounded-xl font-medium transition-all ${pathname?.startsWith('/admin/vacantes') ? 'text-primary-foreground bg-primary shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50 group'}`}>
+                    <Briefcase className={`w-5 h-5 ${pathname?.startsWith('/admin/vacantes') ? 'text-white' : 'text-gray-400 group-hover:text-gray-600 transition-colors'}`} />
+                    Vacantes
+                </Link>
+
+                {/* DEC-045: sección de Estudiantes (RN-ADM-09) */}
+                <Link href="/admin/estudiantes" className={`flex items-center gap-3 p-3.5 rounded-xl font-medium transition-all ${pathname?.startsWith('/admin/estudiantes') ? 'text-primary-foreground bg-primary shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50 group'}`}>
+                    <GraduationCap className={`w-5 h-5 ${pathname?.startsWith('/admin/estudiantes') ? 'text-white' : 'text-gray-400 group-hover:text-gray-600 transition-colors'}`} />
+                    Estudiantes
+                </Link>
+
+                {/* DEC-056 (KAN-44): la bandeja de consultas del Centro de ayuda (RN-NOT-10) */}
+                <Link href="/admin/consultas" className={`flex items-center gap-3 p-3.5 rounded-xl font-medium transition-all ${pathname?.startsWith('/admin/consultas') ? 'text-primary-foreground bg-primary shadow-sm' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50 group'}`}>
+                    <Inbox className={`w-5 h-5 ${pathname?.startsWith('/admin/consultas') ? 'text-white' : 'text-gray-400 group-hover:text-gray-600 transition-colors'}`} />
+                    Consultas
                 </Link>
 
                 {admin.esSuperAdmin && (

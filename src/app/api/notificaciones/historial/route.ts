@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 import { TipoNotificacion } from "@prisma/client";
+import { SELECT_ACTOR_NOTIFICACION, describirActorNotificacion } from "@/lib/notificaciones/actorNotificacion";
+import { filtroAvisosVisibles } from "@/lib/notificaciones/avisosVisibles";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +27,7 @@ export async function GET(req: Request) {
         const where = {
             usuarioId: session.userId,
             ...(tipoValido ? { tipo: tipoValido } : {}),
+            AND: [filtroAvisosVisibles()],
         };
 
         const notificaciones = await prisma.notificacion.findMany({
@@ -34,13 +37,7 @@ export async function GET(req: Request) {
             skip: cursor ? 1 : 0,
             orderBy: { createdAt: "desc" },
             include: {
-                actorPerfil: {
-                    select: {
-                        id: true,
-                        estudiante: { select: { nombre: true, apellidoPaterno: true, foto_perfil_url: true } },
-                        empresa: { select: { nombre_comercial: true, logo_url: true } },
-                    },
-                },
+                actorPerfil: { select: SELECT_ACTOR_NOTIFICACION },
             },
         });
 
@@ -61,14 +58,7 @@ export async function GET(req: Request) {
                 datos: n.datos,
                 leidaAt: n.leidaAt?.toISOString() ?? null,
                 createdAt: n.createdAt.toISOString(),
-                actor: n.actorPerfil
-                    ? {
-                        nombre: n.actorPerfil.estudiante
-                            ? `${n.actorPerfil.estudiante.nombre} ${n.actorPerfil.estudiante.apellidoPaterno}`
-                            : n.actorPerfil.empresa?.nombre_comercial ?? null,
-                        avatar: n.actorPerfil.estudiante?.foto_perfil_url ?? n.actorPerfil.empresa?.logo_url ?? null,
-                    }
-                    : null,
+                actor: describirActorNotificacion(n.actorPerfil),
             })),
             siguienteCursor,
         }, {

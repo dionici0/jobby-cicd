@@ -23,8 +23,12 @@ import CompartirPerfil from "@/app/perfil/components/CompartirPerfil";
 import { SeccionExperiencias } from "@/components/perfil/SeccionExperiencias";
 import { obtenerMisExperienciasAction } from "@/actions/experiencias/gestion";
 import { obtenerEstadiasYPostulacionesAceptadasAction } from "@/actions/experiencias/acreditaciones";
-import { encryptId } from "@/lib/utils/encryption";
+import { enlacePerfilPublico } from "@/lib/perfilPublico/enlace";
 import { calcularProgresoEstudiante } from "@/lib/perfilEstudiante";
+import { estaEncendido } from "@/lib/interruptores";
+import { EMPRESA_VISIBLE } from "@/lib/cuentas/visibilidad";
+import { URL_CV_PERFIL } from "@/lib/cv/archivoCV";
+import AvisoVacantePendiente from "@/components/perfil/AvisoVacantePendiente";
 
 interface ExperienciaResumen {
     id: number;
@@ -46,10 +50,13 @@ import {
     JobyStat,
     JobyResponsiveCardGrid,
 } from "@/components/joby";
+import { etiquetaContrato } from "@/lib/etiquetasVacante";
 
 export default async function PerfilPage() {
     const session = await getSession();
     if (!session) redirect("/login");
+    // DEC-090: con las acreditaciones apagadas no se ven las insignias ni su contador
+    const acreditacionesDisponibles = estaEncendido("acreditaciones");
 
     const [
         usuarioInfo,
@@ -73,9 +80,11 @@ export default async function PerfilPage() {
         }),
         obtenerMisExperienciasAction(),
         obtenerEstadiasYPostulacionesAceptadasAction(),
+        // RN-GEN-05: solo se pueden elegir empresas que se muestran (cuenta activa y aprobada).
         prisma.empresa.findMany({
-            where: { estatus_verificacion: "APROBADA" },
-            select: { id: true, nombre_comercial: true, logo_url: true },
+            where: EMPRESA_VISIBLE,
+            // Sin el logo: nadie lo muestra aquí y con cada empresa aprobada la página pesaba más (HZ-133)
+            select: { id: true, nombre_comercial: true },
             orderBy: { nombre_comercial: "asc" },
         }),
     ]);
@@ -93,7 +102,8 @@ export default async function PerfilPage() {
           })
         : {};
 
-    const progreso = calcularProgresoEstudiante(estudiante);
+    // HZ-09: las experiencias que agrega en esta página también cuentan en la barra
+    const progreso = calcularProgresoEstudiante({ ...estudiante, experienciasAcreditadas });
     const insigniaCount = (experienciasAcreditadas as ExperienciaResumen[]).filter(
         (e) =>
             e.estatusConfirmacion === "CONFIRMADA_EMPRESA" ||
@@ -115,6 +125,9 @@ export default async function PerfilPage() {
 
     return (
         <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-7xl mx-auto space-y-6 pb-16">
+            {/* RN-CTA-16: la vacante que eligió antes de completar su perfil */}
+            <AvisoVacantePendiente usuarioId={session.userId} />
+
             {/* VOLVER */}
             <div>
                 <Link
@@ -186,7 +199,7 @@ export default async function PerfilPage() {
                                             size="xs"
                                         >
                                             <Briefcase className="size-3" />
-                                            {tipo.replace(/_/g, " ")}
+                                            {etiquetaContrato(tipo)}
                                         </JobyBadge>
                                     ))}
                                 </div>
@@ -218,9 +231,9 @@ export default async function PerfilPage() {
 
                     {/* Stats grid */}
                     <JobyResponsiveCardGrid
-                        cols={4}
+                        cols={acreditacionesDisponibles ? 4 : 3}
                         gap="default"
-                        className="mt-6 sm:mt-8"
+                        className={acreditacionesDisponibles ? "mt-6 sm:mt-8" : "mt-6 sm:mt-8 sm:grid-cols-3 md:grid-cols-3"}
                     >
                         <JobyStat
                             tone="teal"
@@ -229,13 +242,15 @@ export default async function PerfilPage() {
                             icon={<Briefcase className="size-3.5" />}
                             helper="Empleos externos"
                         />
-                        <JobyStat
-                            tone="emerald"
-                            label="Insignias"
-                            value={insigniaCount}
-                            icon={<Sparkles className="size-3.5" />}
-                            helper="Verificadas Joby"
-                        />
+                        {acreditacionesDisponibles && (
+                            <JobyStat
+                                tone="emerald"
+                                label="Insignias"
+                                value={insigniaCount}
+                                icon={<Sparkles className="size-3.5" />}
+                                helper="Verificadas Joby"
+                            />
+                        )}
                         <JobyStat
                             tone="blue"
                             label="Habilidades"
@@ -298,13 +313,18 @@ export default async function PerfilPage() {
             {/* ============================================================ */}
             {/* GRID PRINCIPAL                                                 */}
             {/* ============================================================ */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-5 items-start">
+            {/* La columna derecha tiene ancho fijo solo en pantallas grandes: con un ancho proporcional quedaba de ~200 px
+                entre 1024 y 1279 px y su texto se partía palabra por palabra. Debajo de xl va abajo, a todo el ancho. */}
+            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_22rem] gap-5 items-start">
                 {/* Columna izquierda: Experiencias */}
-                <div className="lg:col-span-2 xl:col-span-3 space-y-5 lg:sticky lg:top-6 self-start">
+                <div className="min-w-0 space-y-5 xl:sticky xl:top-6 self-start">
                     <SeccionExperiencias
                         experienciasIniciales={experienciasAcreditadas as unknown as Parameters<typeof SeccionExperiencias>[0]["experienciasIniciales"]}
                         estadiasJobyIniciales={estadiasJoby as unknown as Parameters<typeof SeccionExperiencias>[0]["estadiasJobyIniciales"]}
                         empresasDisponibles={empresasDisponibles as EmpresaDisponible[]}
+                        testimoniosDisponibles={estaEncendido("testimonios")}
+                        comunidadDisponible={estaEncendido("comunidad")}
+                        acreditacionesDisponibles={acreditacionesDisponibles}
                     />
 
                     <JobyCard variant="default" padding="default">
@@ -319,7 +339,7 @@ export default async function PerfilPage() {
                 </div>
 
                 {/* Columna derecha: Sidebar */}
-                <div className="space-y-5 lg:sticky lg:top-6 self-start">
+                <div className="min-w-0 space-y-5 xl:sticky xl:top-6 self-start">
                     {/* Habilidades + Idiomas */}
                     <JobyCard variant="default" padding="default">
                         <div className="flex items-center justify-between mb-4">
@@ -400,24 +420,25 @@ export default async function PerfilPage() {
                                     Currículum Principal
                                 </h3>
                             </div>
-                            {estudiante.cv_url && (
+                            {estudiante.cvArchivoId !== null && (
                                 <JobyBadge tone="emerald" size="xs">
                                     Subido
                                 </JobyBadge>
                             )}
                         </div>
-                        <GestionCV cvUrl={estudiante.cv_url} />
+                        <GestionCV cvUrl={estudiante.cvArchivoId ? URL_CV_PERFIL : null} cvIaDisponible={estaEncendido("cvIa")} acreditacionesDisponibles={acreditacionesDisponibles} />
                     </JobyCard>
 
                     {/* Compartir Perfil */}
                     <CompartirPerfil
-                        idEncriptado={encryptId(estudiante.id)}
+                        enlace={enlacePerfilPublico(estudiante.id)}
                         publicoInicial={estudiante.perfil_publico}
                         compartirExperienciaInicial={estudiante.compartir_experiencia}
                         compartirProyectosInicial={estudiante.compartir_proyectos}
                         compartirHabilidadesInicial={estudiante.compartir_habilidades}
                         compartirIdiomasInicial={estudiante.compartir_idiomas}
                         compartirEducacionInicial={estudiante.compartir_educacion}
+                        compartirCvInicial={estudiante.compartir_cv}
                     />
                 </div>
             </div>

@@ -8,9 +8,17 @@ import fs from "fs";
 import path from "path";
 import { revalidatePath } from "next/cache";
 import { marcarPerfilCompletoSiAplica, revalidateDashboardEstudiante } from "@/lib/syncPerfilEstudiante";
+import { validarPdfSeguro } from "@/lib/fileSecurity";
+import { cambiarCVDelPerfil, dataUrlPdf, MAX_BYTES_CV } from "@/lib/cv/archivoCV";
+import { actualizarSeccionesPropias } from "@/lib/cv/seccionesMagicCV";
+import {
+    aplicarRetoques, experienciasDelCV, experienciasDelPerfilParaCV, retoquesDelEditor, retoquesGuardados,
+} from "@/lib/cv/experienciasMagicCV";
+import { guardarBorradorMagicCV, type ConfigBorradorMagicCV } from "@/lib/cv/borradorMagicCV";
+import { normalizarListaHabilidades } from "@/lib/habilidades";
+import { ErrorProcesoSeleccion } from "@/lib/postulaciones/transaccion";
 import React from 'react';
 
-const UPLOAD_DIR = path.join(process.cwd(), "public", "uploads", "cvs");
 
 function isPerfilVacio(estudiante: any) {
     const hasBio = !!estudiante.bio?.trim();
@@ -58,7 +66,6 @@ export async function generarCVAction() {
                     include: {
                         universidad: true,
                         carrera: true,
-                        experiencias: true,
                         proyectos: true,
                         educacion_extra: true,
                     }
@@ -70,7 +77,11 @@ export async function generarCVAction() {
             return { error: "Estudiante no encontrado" };
         }
 
-        const estudiante = usuarioInfo.estudiante;
+        // HZ-124: las experiencias de «Mi Perfil», con los retoques del borrador
+        const draft = await prisma.magicCVDraft.findUnique({
+            where: { estudianteId: usuarioInfo.estudiante.id }
+        });
+        const estudiante = { ...usuarioInfo.estudiante, experiencias: await experienciasDelCV(usuarioInfo.estudiante.id, draft?.draftState) };
 
         if (isPerfilVacio(estudiante)) {
             return { error: "No puedes generar un currículum vacío. Por favor, añade información a tu perfil primero (como biografía, habilidades o experiencia laboral)." };
@@ -96,11 +107,7 @@ export async function generarCVAction() {
             educacion_extra: estudiante.educacion_extra
         };
 
-        // Buscar borrador previo para conservar estilos y ordenamiento
-        const draft = await prisma.magicCVDraft.findUnique({
-            where: { estudianteId: estudiante.id }
-        });
-
+        // El borrador previo conserva estilos y ordenamiento
         let accentColor = '#0F766E';
         let showPhoto = true;
         let templateInfo = undefined;
@@ -149,22 +156,18 @@ export async function generarCVAction() {
             styling
         }) as any);
 
-        const base64String = buffer.toString('base64');
-        const fileUrl = `data:application/pdf;base64,${base64String}`;
-
-        // Actualizar URL en BD
-        await prisma.estudiante.update({
-            where: { id: estudiante.id },
-            data: { cv_url: fileUrl },
-        });
+        // RN-POS-05 (DEC-042): una sola vez en `ArchivoCV`; el anterior se borra si ya nada lo usa
+        await cambiarCVDelPerfil(session.userId, buffer);
 
         revalidatePath("/perfil");
         revalidatePath("/perfil/editar/paso-3");
         await marcarPerfilCompletoSiAplica(estudiante.id);
         revalidateDashboardEstudiante();
 
-        return { success: true, url: fileUrl };
+        // `/api/v1/cv/generar` devuelve esta respuesta tal cual a la app
+        return { success: true, url: dataUrlPdf(buffer) };
     } catch (error) {
+        if (error instanceof ErrorProcesoSeleccion) return { error: error.message };
         console.error("Error al generar CV:", error);
         return { error: "Ocurrió un error al generar el CV automático" };
     }
@@ -181,7 +184,6 @@ export async function getEstudianteCVDataAction() {
                 include: {
                     universidad: true,
                     carrera: true,
-                    experiencias: true,
                     proyectos: true,
                     educacion_extra: true,
                 }
@@ -240,7 +242,8 @@ export async function getEstudianteCVDataAction() {
         idiomas: est.idiomas,
         bio: est.bio || "",
         foto_perfil_url: fotoUrl,
-        experiencias: est.experiencias,
+        // HZ-124: las de «Mi Perfil», con los retoques del borrador
+        experiencias: await experienciasDelCV(est.id, draft?.draftState),
         proyectos: est.proyectos,
         educacion_extra: est.educacion_extra,
         // Inyectamos layout previo si existe
@@ -267,20 +270,7 @@ export async function saveMagicCVDraftAction(payload: {
     educacion_extra?: any[];
     habilidades?: string[];
     idiomas?: string[];
-    draftConfig?: {
-        templateId?: string;
-        accentColor?: string;
-        showPhoto?: boolean;
-        sections?: { id: string; visible: boolean }[];
-        fontSize?: string;
-        lineSpacing?: string;
-        fontFamily?: string;
-        singlePage?: boolean;
-        showCarrera?: boolean;
-        hiddenExperiences?: number[];
-        hiddenProjects?: number[];
-        hiddenEducations?: number[];
-    };
+    draftConfig?: ConfigBorradorMagicCV;
 }) {
     try {
         const session = await getSession();
@@ -289,7 +279,6 @@ export async function saveMagicCVDraftAction(payload: {
         const estudiante = await prisma.estudiante.findUnique({
             where: { usuarioId: session.userId },
             include: {
-                experiencias: true,
                 proyectos: true,
                 educacion_extra: true,
             }
@@ -304,99 +293,19 @@ export async function saveMagicCVDraftAction(payload: {
             where: { id: estudiante.id },
             data: {
                 ...(bio !== undefined ? { bio } : {}),
-                ...(habilidades !== undefined ? { habilidades: habilidades || [] } : {}),
+                ...(habilidades !== undefined ? { habilidades: normalizarListaHabilidades(habilidades || []) } : {}),
                 ...(idiomas !== undefined ? { idiomas: idiomas || [] } : {}),
             }
         });
 
-        // 2. Actualizar experiencias
-        if (Array.isArray(experiencias)) {
-            for (const exp of experiencias) {
-                if (exp?.id) {
-                    try {
-                        await prisma.experiencia.update({
-                            where: { id: Number(exp.id) || exp.id },
-                            data: {
-                                puesto: exp.puesto,
-                                empresa: exp.empresa,
-                                logros: exp.logros
-                            }
-                        });
-                    } catch (e) {
-                        console.error("saveMagicCVDraftAction: no se pudo actualizar exp", exp.id, e);
-                    }
-                }
-            }
-        }
+        // 2. Proyectos y educación: solo los del estudiante (HZ-121)
+        await actualizarSeccionesPropias(estudiante.id, { proyectos, educacion_extra });
 
-        // 3. Actualizar proyectos
-        if (Array.isArray(proyectos)) {
-            for (const proj of proyectos) {
-                if (proj?.id) {
-                    try {
-                        await prisma.proyecto.update({
-                            where: { id: Number(proj.id) || proj.id },
-                            data: {
-                                nombre: proj.nombre,
-                                puntos_clave: proj.puntos_clave
-                            }
-                        });
-                    } catch (e) {
-                        console.error("saveMagicCVDraftAction: no se pudo actualizar proj", proj.id, e);
-                    }
-                }
-            }
-        }
-
-        // 4. Actualizar educación extra
-        if (Array.isArray(educacion_extra)) {
-            for (const edu of educacion_extra) {
-                if (edu?.id) {
-                    try {
-                        await prisma.educacionExtra.update({
-                            where: { id: Number(edu.id) || edu.id },
-                            data: {
-                                titulo: edu.titulo,
-                                institucion: edu.institucion,
-                                año: edu.año ? Number(edu.año) || null : null
-                            }
-                        });
-                    } catch (e) {
-                        console.error("saveMagicCVDraftAction: no se pudo actualizar edu", edu.id, e);
-                    }
-                }
-            }
-        }
-
-        // 5. Upsert del draft config (sin PDF)
-        if (draftConfig) {
-            const draftPayload = {
-                showPhoto: draftConfig.showPhoto,
-                sections: draftConfig.sections,
-                fontSize: draftConfig.fontSize,
-                lineSpacing: draftConfig.lineSpacing,
-                fontFamily: draftConfig.fontFamily,
-                singlePage: draftConfig.singlePage,
-                showCarrera: draftConfig.showCarrera,
-                hiddenExperiences: draftConfig.hiddenExperiences || [],
-                hiddenProjects: draftConfig.hiddenProjects || [],
-                hiddenEducations: draftConfig.hiddenEducations || []
-            };
-            await prisma.magicCVDraft.upsert({
-                where: { estudianteId: estudiante.id },
-                update: {
-                    templateId: draftConfig.templateId,
-                    colorAcento: draftConfig.accentColor,
-                    draftState: draftPayload
-                },
-                create: {
-                    estudianteId: estudiante.id,
-                    templateId: draftConfig.templateId,
-                    colorAcento: draftConfig.accentColor,
-                    draftState: draftPayload
-                }
-            });
-        }
+        // 3. HZ-124: los retoques de las experiencias y la configuración van al borrador, sin tocar el perfil
+        const borrador = await prisma.magicCVDraft.findUnique({ where: { estudianteId: estudiante.id }, select: { draftState: true } });
+        const retoquesExperiencias = experiencias === undefined ? undefined
+            : retoquesDelEditor(experiencias, await experienciasDelPerfilParaCV(estudiante.id), retoquesGuardados(borrador?.draftState));
+        await guardarBorradorMagicCV(estudiante.id, borrador?.draftState, { config: draftConfig, retoquesExperiencias });
 
         return { success: true };
     } catch (e: any) {
@@ -413,7 +322,6 @@ export async function saveMagicCVAction(formData: FormData) {
         const estudiante = await prisma.estudiante.findUnique({
             where: { usuarioId: session.userId },
             include: {
-                experiencias: true,
                 proyectos: true,
                 educacion_extra: true,
             }
@@ -421,8 +329,13 @@ export async function saveMagicCVAction(formData: FormData) {
 
         if (!estudiante) return { error: "Estudiante no encontrado" };
 
-        const pdfBlob = formData.get("pdfBlob") as File | null;
+        const pdfBlob = formData.get("pdfBlob");
         if (!pdfBlob) return { error: "No se generó el archivo PDF" };
+        // HZ-81: lo que manda el navegador se revisa igual que la subida normal, antes de guardar nada
+        const validacion = await validarPdfSeguro(pdfBlob instanceof File ? pdfBlob : null, MAX_BYTES_CV);
+        if (!validacion.valido || !validacion.buffer) {
+            return { error: validacion.error || "El archivo generado no es un PDF válido." };
+        }
 
         const updatedDataStr = formData.get("updatedData") as string | null;
         let updatedData = null;
@@ -430,7 +343,10 @@ export async function saveMagicCVAction(formData: FormData) {
             updatedData = JSON.parse(updatedDataStr);
         }
 
-        if (isDraftPerfilVacio(estudiante, updatedData)) {
+        const borrador = await prisma.magicCVDraft.findUnique({ where: { estudianteId: estudiante.id }, select: { draftState: true } });
+        const experienciasPerfil = await experienciasDelPerfilParaCV(estudiante.id);
+        const experiencias = aplicarRetoques(experienciasPerfil, borrador?.draftState);
+        if (isDraftPerfilVacio({ ...estudiante, experiencias }, updatedData)) {
             return { error: "No puedes generar un currículum vacío. Por favor, añade información a tu perfil primero (como biografía, habilidades o experiencia laboral)." };
         }
 
@@ -441,119 +357,32 @@ export async function saveMagicCVAction(formData: FormData) {
                 where: { id: estudiante.id },
                 data: {
                     bio: updatedData.bio,
-                    habilidades: updatedData.habilidades || [],
+                    habilidades: normalizarListaHabilidades(updatedData.habilidades || []),
                     idiomas: updatedData.idiomas || []
                 }
             });
 
-            // 2. Safe Update for Experiencias
-            if (updatedData.experiencias && Array.isArray(updatedData.experiencias)) {
-                for (const exp of updatedData.experiencias) {
-                    if (exp.id) {
-                        try {
-                            await prisma.experiencia.update({
-                                where: { id: parseInt(exp.id, 10) || exp.id },
-                                data: {
-                                    puesto: exp.puesto,
-                                    empresa: exp.empresa,
-                                    logros: exp.logros
-                                }
-                            });
-                        } catch (e) {
-                            console.error("No se pudo actualizar la exp:", exp.id, e);
-                        }
-                    }
-                }
-            }
+            // 2. Proyectos y educación: solo los del estudiante (HZ-121)
+            await actualizarSeccionesPropias(estudiante.id, { proyectos: updatedData.proyectos, educacion_extra: updatedData.educacion_extra });
 
-            // Safe Update for Proyectos
-            if (updatedData.proyectos && Array.isArray(updatedData.proyectos)) {
-                for (const proj of updatedData.proyectos) {
-                    if (proj.id) {
-                        try {
-                            await prisma.proyecto.update({
-                                where: { id: parseInt(proj.id, 10) || proj.id },
-                                data: {
-                                    nombre: proj.nombre,
-                                    puntos_clave: proj.puntos_clave
-                                }
-                            });
-                        } catch (e) {
-                            console.error("No se pudo actualizar el proj:", proj.id, e);
-                        }
-                    }
-                }
-            }
-
-            // Safe Update for Educacion Extra
-            if (updatedData.educacion_extra && Array.isArray(updatedData.educacion_extra)) {
-                for (const edu of updatedData.educacion_extra) {
-                    if (edu.id) {
-                        try {
-                            await prisma.educacionExtra.update({
-                                where: { id: parseInt(edu.id, 10) || edu.id },
-                                data: {
-                                    titulo: edu.titulo,
-                                    institucion: edu.institucion,
-                                    año: edu.año ? parseInt(edu.año, 10) || null : null
-                                }
-                            });
-                        } catch (e) {
-                            console.error("No se pudo actualizar la edu:", edu.id, e);
-                        }
-                    }
-                }
-            }
-
-            // 3. Upsert Draft Config (Persistencia Completa)
-            if (updatedData.draftConfig) {
-                const draftPayload = {
-                    showPhoto: updatedData.draftConfig.showPhoto,
-                    sections: updatedData.draftConfig.sections,
-                    fontSize: updatedData.draftConfig.fontSize,
-                    lineSpacing: updatedData.draftConfig.lineSpacing,
-                    fontFamily: updatedData.draftConfig.fontFamily,
-                    singlePage: updatedData.draftConfig.singlePage,
-                    showCarrera: updatedData.draftConfig.showCarrera,
-                    hiddenExperiences: updatedData.draftConfig.hiddenExperiences || [],
-                    hiddenProjects: updatedData.draftConfig.hiddenProjects || [],
-                    hiddenEducations: updatedData.draftConfig.hiddenEducations || []
-                };
-                await prisma.magicCVDraft.upsert({
-                    where: { estudianteId: estudiante.id },
-                    update: {
-                        templateId: updatedData.draftConfig.templateId,
-                        colorAcento: updatedData.draftConfig.accentColor,
-                        draftState: draftPayload
-                    },
-                    create: {
-                        estudianteId: estudiante.id,
-                        templateId: updatedData.draftConfig.templateId,
-                        colorAcento: updatedData.draftConfig.accentColor,
-                        draftState: draftPayload
-                    }
-                });
-            }
+            // 3. HZ-124: los retoques de las experiencias y la configuración van al borrador, sin tocar el perfil
+            const retoquesExperiencias = updatedData.experiencias === undefined ? undefined
+                : retoquesDelEditor(updatedData.experiencias, experienciasPerfil, retoquesGuardados(borrador?.draftState));
+            await guardarBorradorMagicCV(estudiante.id, borrador?.draftState, { config: updatedData.draftConfig, retoquesExperiencias });
         }
 
-        // Limpiar archivo viejo (omitido)
-
-        const buffer = Buffer.from(await pdfBlob.arrayBuffer());
-        const base64String = buffer.toString('base64');
-        const fileUrl = `data:application/pdf;base64,${base64String}`;
-
-        await prisma.estudiante.update({
-            where: { id: estudiante.id },
-            data: { cv_url: fileUrl },
-        });
+        // RN-POS-05 (DEC-042): una sola vez en `ArchivoCV`; el anterior se borra si ya nada lo usa
+        await cambiarCVDelPerfil(session.userId, validacion.buffer);
 
         revalidatePath("/perfil");
         revalidatePath("/perfil/editar/paso-3");
         await marcarPerfilCompletoSiAplica(estudiante.id);
         revalidateDashboardEstudiante();
 
-        return { success: true, url: fileUrl };
+        // Misma forma de respuesta que la subida normal
+        return { success: true, url: dataUrlPdf(validacion.buffer) };
     } catch (e) {
+        if (e instanceof ErrorProcesoSeleccion) return { error: e.message };
         console.error("Error al guardar Magic CV:", e);
         return { error: "Ocurrió un error al guardar tu CV interactivo." };
     }

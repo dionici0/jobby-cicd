@@ -23,14 +23,14 @@ const empresa: Empresa = {
     nombre: "Ana", apellidoPaterno: "Perez", apellidoMaterno: null,
     cargo_contacto: "Reclutadora", telefono_contacto: null,
     contactoAutorizado: true, contactoAutorizadoAt: new Date("2026-09-01"),
-    fotos_empresa: [], estatus_verificacion: "SIN_ENVIAR", motivo_rechazo: null,
+    fotos_empresa: [], estatus_verificacion: "SIN_ENVIAR", motivo_rechazo: null, primeraAprobacionAt: null, estatusAntesDeSuspension: null, suspendidaAt: null, solicitudEnviadaAt: null, resumenPostulacionesHasta: null,
     createdAt: new Date("2026-09-01"), updatedAt: new Date("2026-09-01"),
 };
 
 beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(getUsuarioAutenticado).mockResolvedValue({
-        id: 7, correo: "empresa@example.test", rol: "EMPRESA", activo: true,
+        id: 7, correo: "empresa@example.test", rol: "EMPRESA", estadoCuenta: "ACTIVA" as const,
         deletedAt: null, verifiedAt: new Date("2026-09-01"), empresa, estudiante: null, admin: null,
     });
 });
@@ -38,9 +38,11 @@ beforeEach(() => {
 describe("EmpresaInicioPage", () => {
     it.each([
         [EstatusEmpresa.SIN_ENVIAR, true],
-        [EstatusEmpresa.PENDIENTE, true],
+        // RN-EMP-13 (DEC-016): en revisión no hay enlaces de edición
+        [EstatusEmpresa.PENDIENTE, false],
         [EstatusEmpresa.REQUIERE_CAMBIOS, true],
-        [EstatusEmpresa.APROBADA, false],
+        // RN-EMP-11: a la aprobada a la que le falta algo se le ofrece «Editar perfil», sin volver a revisión
+        [EstatusEmpresa.APROBADA, true],
         [EstatusEmpresa.RECHAZADA, false],
         [EstatusEmpresa.SUSPENDIDA, false],
     ])("ofrece enlaces de edicion solo cuando corresponde para %s", async (estatus, editable) => {
@@ -54,11 +56,26 @@ describe("EmpresaInicioPage", () => {
 
         expect(enlacesEdicion.length > 0).toBe(editable);
         expect(screen.getByRole("link", { name: /Ver Perfil/ })).toBeInTheDocument();
-        if (estatus === "PENDIENTE") expect(screen.getByRole("link", { name: /Editar Perfil/ })).toBeInTheDocument();
-        if (estatus === "APROBADA") expect(screen.getByText(/solicita a la administraci/)).toBeInTheDocument();
+        if (estatus === "PENDIENTE") expect(screen.getByText(/Mientras la revisamos no puedes editar tu perfil/)).toBeInTheDocument();
+        if (estatus === "APROBADA") {
+            expect(screen.getByRole("link", { name: "Editar perfil" })).toHaveAttribute("href", "/empresa/perfil-empresa/editar/paso-3");
+            expect(screen.getByText(/sin volver a revisión\. Para los datos legales, comunícate con Vinculación/)).toBeInTheDocument();
+            expect(screen.queryByText(/solicita a la administraci/)).not.toBeInTheDocument();
+        }
         expect(getUsuarioAutenticado).toHaveBeenCalledWith({
             rolesPermitidos: ["EMPRESA"], incluirDetalles: false, exigirVerificado: false,
         });
+    });
+
+    it("RN-ADM-10 en revisión, la empresa ve desde cuándo envió su solicitud, sin plazo prometido (DEC-051)", async () => {
+        const datos = {
+            ...empresa, estatus_verificacion: EstatusEmpresa.PENDIENTE, solicitudEnviadaAt: new Date("2026-11-20T16:00:00Z"),
+            vacantes: [], comunicaciones: [], constanciaFiscal: null,
+        };
+        vi.mocked(prisma.empresa.findUnique).mockResolvedValue(datos);
+        render(await EmpresaInicioPage());
+        expect(screen.getByText(/^Enviada el 20 de noviembre de 2026/)).toBeInTheDocument();
+        expect(screen.queryByText(/horas hábiles|días hábiles/)).not.toBeInTheDocument();
     });
 
     it("conserva el conteo de vacantes ABIERTA", async () => {
@@ -92,5 +109,53 @@ describe("EmpresaInicioPage", () => {
         vi.mocked(getUsuarioAutenticado).mockResolvedValue(null);
         await expect(EmpresaInicioPage()).rejects.toThrow("/login?tipo=empresa");
         expect(prisma.empresa.findUnique).not.toHaveBeenCalled();
+    });
+});
+
+describe("RN-EMP-05 la aprobada ve por qué se levantó su suspensión (DEC-022)", () => {
+    function conMensaje(asunto: string, createdAt: Date) {
+        return { ...empresa, estatus_verificacion: EstatusEmpresa.APROBADA, vacantes: [], constanciaFiscal: null,
+            comunicaciones: [{ id: 3, asunto, mensaje: "Se aclaró el reporte con la empresa.", createdAt }] };
+    }
+
+    it("RN-EMP-05 muestra el motivo si el último mensaje es el de la suspensión levantada", async () => {
+        vi.mocked(prisma.empresa.findUnique).mockResolvedValue(conMensaje("Se levantó la suspensión", new Date()));
+        render(await EmpresaInicioPage());
+        expect(screen.getByText("La escuela levantó la suspensión de tu cuenta")).toBeInTheDocument();
+        expect(screen.getByText("Se aclaró el reporte con la empresa.")).toBeInTheDocument();
+    });
+
+    it("pasados 30 días ya no lo muestra", async () => {
+        vi.mocked(prisma.empresa.findUnique).mockResolvedValue(conMensaje("Se levantó la suspensión", new Date(Date.now() - 31 * 86_400_000)));
+        render(await EmpresaInicioPage());
+        expect(screen.queryByText("La escuela levantó la suspensión de tu cuenta")).not.toBeInTheDocument();
+    });
+
+    it("HZ-54 RN-EMP-09 la suspendida ya no lee «Temporalmente»: ve qué implica y el día en que se cierran sus postulaciones", async () => {
+        const suspendidaAt = new Date(Date.now() - 2 * 86_400_000);
+        const datos = { ...empresa, estatus_verificacion: EstatusEmpresa.SUSPENDIDA,
+            primeraAprobacionAt: new Date("2026-09-01"), suspendidaAt, vacantes: [], constanciaFiscal: null, comunicaciones: [] };
+        vi.mocked(prisma.empresa.findUnique).mockResolvedValue(datos);
+        render(await EmpresaInicioPage());
+        expect(screen.getByText("Tu cuenta está suspendida")).toBeInTheDocument();
+        expect(screen.queryByText(/Temporalmente/)).not.toBeInTheDocument();
+        expect(screen.getByText(/no puedes ver a tus candidatos ni comentar/)).toBeInTheDocument();
+        expect(screen.getByText(/^Si la suspensión sigue el .+, ese día se cerrarán tus vacantes/)).toBeInTheDocument();
+    });
+
+    it("RN-EMP-19 la rechazada no puede reenviar su solicitud y su panel enlaza al Centro de ayuda (DEC-023)", async () => {
+        const datos = { ...empresa, estatus_verificacion: EstatusEmpresa.RECHAZADA,
+            motivo_rechazo: "El RFC no corresponde", vacantes: [], constanciaFiscal: null, comunicaciones: [] };
+        vi.mocked(prisma.empresa.findUnique).mockResolvedValue(datos);
+        render(await EmpresaInicioPage());
+        expect(screen.getByText(/no puedes volver a enviarla/)).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Ir al Centro de ayuda" })).toHaveAttribute("href", "/centro-de-ayuda");
+        expect(screen.getByText("El RFC no corresponde")).toBeInTheDocument();
+    });
+
+    it("si el último mensaje es otro, tampoco lo muestra", async () => {
+        vi.mocked(prisma.empresa.findUnique).mockResolvedValue(conMensaje("Acción Requerida: Cambios en tu cuenta aprobada", new Date()));
+        render(await EmpresaInicioPage());
+        expect(screen.queryByText("La escuela levantó la suspensión de tu cuenta")).not.toBeInTheDocument();
     });
 });

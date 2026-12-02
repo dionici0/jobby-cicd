@@ -1,19 +1,22 @@
-import { Metadata } from "next";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { prisma } from "@/lib/prisma";
 import { obtenerMuroComunidadAction } from "@/actions/comunidad/publicaciones";
 import MuroClient from "@/components/comunidad/MuroClient";
 import CrearPublicacionModal from "@/components/comunidad/CrearPublicacionModal";
 import { Sparkles } from "lucide-react";
+import { AVISO_SUSPENDIDA_EN_COMUNIDAD, permisosEmpresa } from "@/lib/empresas/permisosEmpresa";
+import { notFound } from "next/navigation";
+import { estaEncendido, metadatosSiEncendido } from "@/lib/interruptores";
 
-export const metadata: Metadata = {
+export const generateMetadata = metadatosSiEncendido("comunidad", {
     title: "Comunidad Profesional | Empresa Joby UTCH",
     description: "Espacio de interacción, convocatorias y novedades profesionales compartidas por empresas validadas.",
-};
+});
 
 export const dynamic = "force-dynamic";
 
 export default async function EmpresaComunidadPage() {
+    if (!estaEncendido("comunidad")) notFound();
     const usuario = await getUsuarioAutenticado({ incluirDetalles: false });
     const muroRes = await obtenerMuroComunidadAction({ limite: 10 });
     const publicacionesIniciales = muroRes.publicaciones || [];
@@ -56,6 +59,13 @@ export default async function EmpresaComunidadPage() {
                     </div>
                 )}
             </div>
+
+            {/* RN-EMP-07 (DEC-026, DEC-064): el servidor rechaza sus comentarios y «me gusta»; aquí se avisa antes */}
+            {empresa && !permisosEmpresa(empresa).interactuarEnComunidad && (
+                <p role="status" className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 text-sm font-semibold text-zinc-700">
+                    {AVISO_SUSPENDIDA_EN_COMUNIDAD}
+                </p>
+            )}
 
             <MuroClient
                 publicacionesIniciales={publicacionesIniciales}

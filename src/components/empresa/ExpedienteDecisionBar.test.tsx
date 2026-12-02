@@ -38,6 +38,8 @@ const props = {
     nombreCandidato: "Ana Perez",
     estatusActual: EstatusPostulacion.ENVIADA,
     versionActual: 7,
+    // La barra trae «Invitar a Conversar» apagado por defecto (RN-GEN-01); estas pruebas lo prueban encendido
+    puedeInvitarAConversar: true,
 };
 
 function vistaPendiente() {
@@ -57,6 +59,14 @@ function controles() {
 beforeEach(() => {
     vi.resetAllMocks();
     mocks.marcarVista.mockResolvedValue({ success: true, estatusActual: EstatusPostulacion.VISTA, versionActual: 8 });
+});
+
+describe("ExpedienteDecisionBar según el estado de la empresa (RN-POS-06)", () => {
+    it("RN-POS-06 en correcciones no ofrece invitar a conversar (el chat sigue como estaba, P-GEN-05)", () => {
+        render(<ExpedienteDecisionBar {...props} puedeSeleccionar={false} puedeInvitarAConversar={false} />);
+        expect(screen.getByRole("button", { name: /Calificar/ })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /Invitar a Conversar/ })).not.toBeInTheDocument();
+    });
 });
 
 describe("ExpedienteDecisionBar primera apertura", () => {
@@ -98,7 +108,7 @@ describe("ExpedienteDecisionBar primera apertura", () => {
         await act(async () => pendiente.resolver({ success: true, estatusActual: EstatusPostulacion.VISTA, versionActual: 8 }));
         expect(controles().decision).toBeEnabled();
         expect(controles().invitacion).toBeEnabled();
-        expect(screen.getByText("VISTA")).toBeInTheDocument();
+        expect(screen.getByText("Vista")).toBeInTheDocument();
         fireEvent.click(controles().decision);
         expect(screen.getByRole("dialog")).toHaveAttribute("data-version", "8");
         expect(screen.getByRole("dialog")).toHaveAttribute("data-estatus", "VISTA");
@@ -156,7 +166,8 @@ describe("ExpedienteDecisionBar primera apertura", () => {
 
         mocks.marcarVista.mockReturnValueOnce(siguiente.promesa);
         rerender(<ExpedienteDecisionBar {...props} estatusActual={EstatusPostulacion.EN_REVISION} versionActual={12} registrarPrimeraVista />);
-        expect(screen.getByText("EN_REVISION")).toBeInTheDocument();
+        // HZ-54: la etiqueta, no el nombre interno
+        expect(screen.getByText("En Revisión")).toBeInTheDocument();
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
         expect(controles().decision).toBeDisabled();
         expect(mocks.marcarVista).toHaveBeenNthCalledWith(2, 10, 12);
@@ -237,6 +248,6 @@ describe("ExpedienteDecisionBar primera apertura", () => {
         render(<ExpedienteDecisionBar {...props} registrarPrimeraVista />);
         await waitFor(() => expect(screen.getByRole("button", { name: /Invitar a Conversar/ })).toBeEnabled());
         expect(screen.queryByRole("button", { name: /Calificar/ })).not.toBeInTheDocument();
-        expect(screen.getByText("SELECCIONADO")).toBeInTheDocument();
+        expect(screen.getByText("Seleccionada")).toBeInTheDocument();
     });
 });

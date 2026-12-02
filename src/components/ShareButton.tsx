@@ -8,12 +8,14 @@ import CompartirVacanteModal from "@/components/CompartirVacanteModal";
 interface ShareButtonProps {
     title: string;
     text: string;
+    /** La línea pequeña del modal del QR, debajo del título (por ejemplo, la empresa de la vacante) */
+    subtitulo?: string;
     url?: string;
     variant?: "default" | "premium";
     showQR?: boolean;
 }
 
-export default function ShareButton({ title, text, url, variant = "default", showQR = false }: ShareButtonProps) {
+export default function ShareButton({ title, text, subtitulo = "", url, variant = "default", showQR = false }: ShareButtonProps) {
     const [copied, setCopied] = useState(false);
     const [showQrModal, setShowQrModal] = useState(false);
 
@@ -97,7 +99,7 @@ export default function ShareButton({ title, text, url, variant = "default", sho
                         isOpen={showQrModal}
                         onClose={() => setShowQrModal(false)}
                         tituloVacante={title}
-                        nombreEmpresa="Compartir Oferta"
+                        nombreEmpresa={subtitulo}
                         publicUrl={shareUrl}
                         colorTheme="teal"
                     />
@@ -134,7 +136,7 @@ export default function ShareButton({ title, text, url, variant = "default", sho
                     isOpen={showQrModal}
                     onClose={() => setShowQrModal(false)}
                     tituloVacante={title}
-                    nombreEmpresa="Compartir Oferta"
+                    nombreEmpresa={subtitulo}
                     publicUrl={shareUrl}
                     colorTheme="teal"
                 />

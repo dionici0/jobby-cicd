@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/v1/cv/generar — Genera el CV automático desde el perfil (móvil).
- * Delega en generarCVAction: renderiza PlantillaCV y guarda en estudiante.cv_url.
+ * Delega en generarCVAction: renderiza PlantillaCV y lo guarda como CV del perfil (`ArchivoCV`, RN-POS-05).
  */
 export async function POST(request: Request) {
     try {

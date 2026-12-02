@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { Plus, X, Briefcase, Globe, Users, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
 import { crearPublicacionEmpresaAction } from "@/actions/comunidad/publicaciones";
+import { CLAVE_MURO } from "./claveMuro";
 
 interface VacanteOption {
     id: number;
@@ -12,18 +14,17 @@ interface VacanteOption {
 
 interface CrearPublicacionModalProps {
     vacantesDisponibles?: VacanteOption[];
-    onPublicado?: () => void;
 }
 
 export default function CrearPublicacionModal({
     vacantesDisponibles = [],
-    onPublicado,
 }: CrearPublicacionModalProps) {
     const [isOpen, setIsOpen] = useState(false);
     const [contenido, setContenido] = useState("");
     const [audiencia, setAudiencia] = useState<"COMUNIDAD_JOBY" | "PUBLICA">("COMUNIDAD_JOBY");
     const [vacanteId, setVacanteId] = useState<string>("");
     const [publicando, setPublicando] = useState(false);
+    const queryClient = useQueryClient();
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -47,7 +48,8 @@ export default function CrearPublicacionModal({
             setContenido("");
             setVacanteId("");
             setIsOpen(false);
-            if (onPublicado) onPublicado();
+            // El muro vuelve a pedir sus publicaciones y muestra la nueva
+            queryClient.invalidateQueries({ queryKey: [CLAVE_MURO] });
         }
     };
 

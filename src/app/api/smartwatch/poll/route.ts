@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { encodeId } from "@/lib/utils/hash";
+import { estaEncendido, responderFuncionApagada } from "@/lib/interruptores";
 
 export async function GET(request: Request) {
+  if (!estaEncendido("reloj")) return responderFuncionApagada();
+
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
 

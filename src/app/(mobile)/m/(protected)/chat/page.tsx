@@ -1,16 +1,18 @@
-import { Metadata } from "next";
 import { BandejaMensajesPageContent } from "@/components/chat/BandejaMensajesPageContent";
 import { MobileHeader } from "@/components/mobile/MobileHeader";
 import { ShieldAlert } from "lucide-react";
+import { notFound } from "next/navigation";
+import { estaEncendido, metadatosSiEncendido } from "@/lib/interruptores";
 
-export const metadata: Metadata = {
+export const generateMetadata = metadatosSiEncendido("chat", {
     title: "Mensajes",
     description: "Bandeja de conversaciones y solicitudes de chat.",
-};
+});
 
 export const dynamic = "force-dynamic";
 
 export default function MobileChatPage() {
+    if (!estaEncendido("chat")) notFound();
     return (
         <>
             <MobileHeader title="Mensajes" />

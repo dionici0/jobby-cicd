@@ -5,7 +5,8 @@ export const metadata: Metadata = {
         default: "Joby Estudiantes",
         template: "%s · Joby Estudiantes",
     },
-    description: "Comunidad y chat para estudiantes de la UT Chetumal.",
+    // Sin nombrar funciones que pueden estar apagadas (chat y comunidad, RN-GEN-01)
+    description: "La app de Joby para estudiantes de la UT Chetumal.",
     applicationName: "Joby Estudiantes",
     appleWebApp: {
         capable: true,

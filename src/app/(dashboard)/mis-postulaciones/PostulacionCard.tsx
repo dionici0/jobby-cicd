@@ -11,8 +11,8 @@ import {
     Trash2,
     Loader2,
     RotateCcw,
-    CheckCircle2,
     AlertCircle,
+    Info,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -26,8 +26,6 @@ import {
 import {
     cancelarPostulacionAction,
     reactivarPostulacionAction,
-    confirmarOfertaPlazaAction,
-    declinarOfertaPlazaAction
 } from "@/actions/postulaciones";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
@@ -47,10 +45,13 @@ import { JobyBadge, JobyButton, JobyCard } from "@/components/joby";
 import ModalDetalleSnapshot from "@/components/ModalDetalleSnapshot";
 import ModalPostulacion from "@/components/ModalPostulacion";
 import ModalDetalleVacante from "@/components/ModalDetalleVacante";
-import { EstatusPostulacion } from "@prisma/client";
+import { EstatusPostulacion, type TipoContrato } from "@prisma/client";
+import { formatearInstante } from "@/lib/fechasChetumal";
+import type { TarjetaPostulacion } from "@/lib/postulaciones/misPostulaciones";
 
 interface PostulacionCardProps {
-    postulacion: any;
+    /** RN-POS-12, RN-POS-05: solo lo que la tarjeta muestra; lo arma `aTarjetaPostulacion` en el servidor. */
+    postulacion: TarjetaPostulacion;
     index?: number;
 }
 
@@ -103,7 +104,9 @@ const CountdownTimer = memo(function CountdownTimer({
     return (
         <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-2xl border bg-primary/[0.06] text-primary border-primary/20 dark:bg-primary/[0.08]">
             <Clock className="w-4 h-4 animate-pulse" />
-            <span className="text-xs font-black tabular-nums tracking-tight">
+            {/* HZ-120: el servidor y el navegador calculan el tiempo restante en momentos distintos; si cambia el
+                segundo entre los dos, React avisaba de una diferencia de hidratación (#418) */}
+            <span className="text-xs font-black tabular-nums tracking-tight" suppressHydrationWarning>
                 {esCancelada ? "REACTIVABLE: " : "EDITABLE: "}
                 {texto}
             </span>
@@ -129,7 +132,9 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
     const estaSeleccionada = estatus === EstatusPostulacion.ACEPTADA;
     const activo = estatusActivo(estatus);
 
-    const bloqueadoPorEstatus = estatus !== EstatusPostulacion.ENVIADA && estatus !== EstatusPostulacion.CANCELADA;
+    // RN-POS-03: lo que se canceló con la baja o la desactivación de la cuenta ya no se reactiva
+    const bloqueadoPorEstatus = (estatus !== EstatusPostulacion.ENVIADA && estatus !== EstatusPostulacion.CANCELADA) ||
+        postulacion.canceladaConLaCuenta;
     const bloqueado = bloqueadoPorEstatus || timerExpirado;
 
     const fechaLimiteMs = useMemo(() => {
@@ -162,54 +167,11 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
         setIsPending(false);
     };
 
-    const asignacion = postulacion.asignacionPlaza;
-    const tieneOfertaPendiente =
-        asignacion &&
-        asignacion.estatus === "RESERVADA" &&
-        new Date(asignacion.expiraAt).getTime() > Date.now();
-    const tienePlazaConfirmada = asignacion && asignacion.estatus === "CONFIRMADA";
-    const tienePlazaDeclinada = asignacion && asignacion.estatus === "DECLINADA";
-    const tienePlazaVencida =
-        asignacion &&
-        (asignacion.estatus === "VENCIDA" ||
-            (asignacion.estatus === "RESERVADA" && new Date(asignacion.expiraAt).getTime() <= Date.now()));
-
-    const handleConfirmarPlaza = async () => {
-        if (!asignacion) return;
-        setIsPending(true);
-        const res = await confirmarOfertaPlazaAction({
-            asignacionId: asignacion.id,
-            versionEsperada: asignacion.version
-        });
-        if (res.success) {
-            toast.success(res.message);
-            router.refresh();
-        } else {
-            toast.error(res.error);
-        }
-        setIsPending(false);
-    };
-
-    const handleDeclinarPlaza = async () => {
-        if (!asignacion) return;
-        setIsPending(true);
-        const res = await declinarOfertaPlazaAction({
-            asignacionId: asignacion.id,
-            versionEsperada: asignacion.version
-        });
-        if (res.success) {
-            toast.success(res.message);
-            router.refresh();
-        } else {
-            toast.error(res.error);
-        }
-        setIsPending(false);
-    };
-
     const estatusVacante = postulacion.vacante?.estatus as string | undefined;
     const vacanteNoAbierta = estatusVacante && estatusVacante !== "ABIERTA";
 
-    const ultimoEventoConMensaje = postulacion.eventos?.find((e: any) => e.mensajePublico && e.tipo !== "CREADA");
+    // HZ-67: el último mensaje de la empresa o de Joby, con su etiqueta
+    const mensaje = postulacion.mensaje;
 
     return (
         <JobyCard
@@ -218,7 +180,6 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
             className={cn(
                 "group relative overflow-hidden",
                 "animate-in fade-in slide-in-from-bottom-2",
-                tieneOfertaPendiente && "ring-2 ring-emerald-300/70 dark:ring-emerald-700/50 border-emerald-300/70 dark:border-emerald-700/60",
                 esCancelada && "opacity-80"
             )}
             style={{ animationDelay: `${(index % 8) * 60}ms` }}
@@ -255,24 +216,6 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
                                 {estatusLabel}
                             </JobyBadge>
 
-                            {tienePlazaConfirmada && (
-                                <JobyBadge tone="emerald" size="sm" icon={<CheckCircle2 className="size-3" />}>
-                                    Plaza Confirmada
-                                </JobyBadge>
-                            )}
-
-                            {tienePlazaDeclinada && (
-                                <JobyBadge tone="stone" size="sm">
-                                    Oferta Declinada
-                                </JobyBadge>
-                            )}
-
-                            {tienePlazaVencida && (
-                                <JobyBadge tone="amber" size="sm">
-                                    Reserva Vencida
-                                </JobyBadge>
-                            )}
-
                             {vacanteNoAbierta && estatusVacante && (
                                 <span className={cn(
                                     "px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border",
@@ -291,79 +234,16 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
                             {postulacion.vacante.empresa.nombre_comercial}
                         </p>
 
-                        {/* Banner de Oferta de Plaza Reservada */}
-                        {tieneOfertaPendiente && (
-                            <div className="mt-4 p-4 bg-gradient-to-r from-amber-50 to-emerald-50 dark:from-amber-950/30 dark:to-emerald-950/30 border-2 border-emerald-300 dark:border-emerald-700/60 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
-                                <div className="flex items-start gap-3 min-w-0">
-                                    <div className="p-2 bg-emerald-600 dark:bg-emerald-500 text-white rounded-xl shrink-0 mt-0.5 shadow-sm">
-                                        <CheckCircle2 className="w-5 h-5" />
-                                    </div>
-                                    <div className="min-w-0">
-                                        <p className="font-black text-sm text-emerald-950 dark:text-emerald-200">
-                                            ¡Tienes una oferta de plaza reservada!
-                                        </p>
-                                        <p className="text-xs text-emerald-800 dark:text-emerald-300/90 font-semibold mt-0.5">
-                                            La empresa te ha seleccionado. Tienes hasta el{" "}
-                                            <span className="font-bold underline">
-                                                {new Date(asignacion.expiraAt).toLocaleDateString("es-MX", {
-                                                    day: 'numeric',
-                                                    month: 'short',
-                                                    year: 'numeric',
-                                                    hour: '2-digit',
-                                                    minute: '2-digit'
-                                                })}
-                                            </span>{" "}
-                                            para confirmar tu aceptación o declinar la plaza.
-                                        </p>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                                    <JobyButton
-                                        variant="primary"
-                                        size="sm"
-                                        leftIcon={isPending ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
-                                        onClick={handleConfirmarPlaza}
-                                        disabled={isPending}
-                                        className="bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600"
-                                    >
-                                        Confirmar Plaza
-                                    </JobyButton>
-                                    <AlertDialog>
-                                        <AlertDialogTrigger asChild>
-                                            <JobyButton
-                                                variant="outline"
-                                                size="sm"
-                                                disabled={isPending}
-                                                className="border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                                            >
-                                                Declinar
-                                            </JobyButton>
-                                        </AlertDialogTrigger>
-                                        <AlertDialogContent>
-                                            <AlertDialogHeader>
-                                                <AlertDialogTitle>¿Deseas declinar esta oferta de plaza?</AlertDialogTitle>
-                                                <AlertDialogDescription>
-                                                    Al declinar la oferta, la plaza se liberará inmediatamente para que la empresa pueda otorgarla a otro aspirante. Esta acción no se puede deshacer.
-                                                </AlertDialogDescription>
-                                            </AlertDialogHeader>
-                                            <AlertDialogFooter>
-                                                <AlertDialogCancel disabled={isPending}>Volver</AlertDialogCancel>
-                                                <AlertDialogAction
-                                                    onClick={handleDeclinarPlaza}
-                                                    className="bg-rose-600 hover:bg-rose-700 text-white"
-                                                    disabled={isPending}
-                                                >
-                                                    Sí, declinar oferta
-                                                </AlertDialogAction>
-                                            </AlertDialogFooter>
-                                        </AlertDialogContent>
-                                    </AlertDialog>
-                                </div>
+                        {/* RN-EMP-17: la empresa está en correcciones, en revisión o suspendida; nunca el motivo del admin */}
+                        {postulacion.avisoEmpresa && (
+                            <div role="status" className="mt-3 p-3 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded-2xl flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                                <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                                <p className="leading-relaxed">{postulacion.avisoEmpresa}</p>
                             </div>
                         )}
 
                         {/* Aviso de invitación de chat pendiente si existe */}
-                        {postulacion.solicitudesContacto && postulacion.solicitudesContacto.length > 0 && (
+                        {postulacion.tieneInvitacionChat && (
                             <div className="mt-3 p-3 bg-violet-50/80 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-900/60 rounded-2xl flex items-center justify-between gap-3 text-xs text-violet-900 dark:text-violet-200">
                                 <div className="flex items-center gap-2 min-w-0">
                                     <AlertCircle className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
@@ -378,13 +258,22 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
                             </div>
                         )}
 
-                        {/* Mensaje o feedback de la empresa si existe */}
-                        {ultimoEventoConMensaje && (
-                            <div className="mt-3 p-3 bg-primary/[0.04] dark:bg-primary/[0.06] border border-primary/15 dark:border-primary/20 rounded-2xl flex items-start gap-2.5 text-xs text-foreground">
-                                <AlertCircle className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                        {/* HZ-67: «Mensaje de la empresa» o «Aviso de Joby», según quién lo escribió */}
+                        {mensaje && (
+                            <div className={cn(
+                                "mt-3 p-3 border rounded-2xl flex items-start gap-2.5 text-xs text-foreground",
+                                mensaje.deJoby
+                                    ? "bg-muted/60 border-border"
+                                    : "bg-primary/[0.04] dark:bg-primary/[0.06] border-primary/15 dark:border-primary/20",
+                            )}>
+                                {mensaje.deJoby
+                                    ? <Info className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
+                                    : <AlertCircle className="w-4 h-4 text-primary shrink-0 mt-0.5" />}
                                 <div>
-                                    <p className="font-black text-[10px] uppercase tracking-wider text-primary">Mensaje de la empresa</p>
-                                    <p className="mt-0.5 leading-relaxed text-foreground/80">{ultimoEventoConMensaje.mensajePublico}</p>
+                                    <p className={cn("font-black text-[10px] uppercase tracking-wider", mensaje.deJoby ? "text-muted-foreground" : "text-primary")}>
+                                        {mensaje.etiqueta}
+                                    </p>
+                                    <p className="mt-0.5 leading-relaxed text-foreground/80">{mensaje.texto}</p>
                                 </div>
                             </div>
                         )}
@@ -403,7 +292,7 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
 
                         <div className="text-[10px] font-bold text-muted-foreground flex items-center gap-1 bg-muted/60 px-2 py-1 rounded-lg">
                             <Calendar className="w-3 h-3" />
-                            Enviada el {new Date(postulacion.createdAt).toLocaleDateString()}
+                            Enviada el {formatearInstante(postulacion.createdAt, "numerica")}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -502,6 +391,7 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
                     vacanteId={postulacion.vacanteId}
                     vacanteTitulo={postulacion.vacante.titulo}
                     empresaNombre={postulacion.vacante.empresa.nombre_comercial}
+                    tipoContrato={postulacion.vacante.tipo_contrato}
                     onClose={() => setShowEdit(false)}
                     onSuccess={() => router.refresh()}
                 />
@@ -521,7 +411,7 @@ export default function PostulacionCard({ postulacion, index = 0 }: PostulacionC
 // (que ya no re-renderiza cada segundo), por lo que solo se re-renderizan cuando
 // el padre los monta/desmonta o sus props cambian de referencia.
 const ModalDetalleSnapshotPortal = memo(function ModalDetalleSnapshotPortal(props: {
-    postulacion: any;
+    postulacion: TarjetaPostulacion;
     onClose: () => void;
 }) {
     if (typeof document === "undefined") return null;
@@ -532,6 +422,8 @@ const ModalPostulacionPortal = memo(function ModalPostulacionPortal(props: {
     vacanteId: number;
     vacanteTitulo: string;
     empresaNombre: string;
+    /** RN-POS-16 (HZ-85): con una estadía, el modal de edición también muestra el aviso y su casilla. */
+    tipoContrato: TipoContrato;
     onClose: () => void;
     onSuccess: () => void;
 }) {
@@ -543,7 +435,7 @@ const ModalPostulacionPortal = memo(function ModalPostulacionPortal(props: {
 });
 
 const ModalDetalleVacantePortal = memo(function ModalDetalleVacantePortal(props: {
-    vacante: any;
+    vacante: TarjetaPostulacion["vacante"];
     onClose: () => void;
 }) {
     if (typeof document === "undefined") return null;

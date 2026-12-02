@@ -1,14 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import bcrypt from "bcryptjs";
-import { prisma } from "@/lib/prisma";
-import { hashToken } from "@/lib/utils/crypto";
+import { restablecerConEnlace } from "@/lib/auth/restablecerContrasena";
 
 export const dynamic = "force-dynamic";
 
 /**
  * POST /api/v1/auth/reset-password — Cambia la contraseña con un token válido.
- * Misma lógica que resetPasswordAction (web): token de un solo uso, expira,
+ * Misma función que resetPasswordAction (web), `restablecerConEnlace`: token de un solo uso, expira,
  * se consume en transacción atómica junto con el cambio de contraseña.
  */
 export async function POST(request: Request) {
@@ -28,38 +26,9 @@ export async function POST(request: Request) {
         }
         const { token, passwordNueva } = parsed.data;
 
-        const hashedQueryToken = hashToken(token);
-        const resetRecord = await prisma.passwordResetToken.findUnique({
-            where: { tokenHash: hashedQueryToken },
-        });
-
-        if (!resetRecord) {
-            return NextResponse.json(
-                { error: "El enlace es inválido o ya ha sido utilizado." },
-                { status: 400 }
-            );
-        }
-
-        if (new Date() > resetRecord.expiresAt) {
-            await prisma.passwordResetToken.delete({ where: { id: resetRecord.id } }).catch(() => {});
-            return NextResponse.json(
-                { error: "El enlace ha expirado. Por favor, solicita uno nuevo." },
-                { status: 400 }
-            );
-        }
-
-        const salt = await bcrypt.genSalt(10);
-        const newPasswordHash = await bcrypt.hash(passwordNueva, salt);
-
-        await prisma.$transaction([
-            prisma.user.update({
-                where: { correo: resetRecord.email },
-                data: { password_hash: newPasswordHash },
-            }),
-            prisma.passwordResetToken.delete({
-                where: { id: resetRecord.id },
-            }),
-        ]);
+        // La misma función que la web (RN-CTA-14, RN-CTA-17, RN-CTA-18, RN-ADM-02)
+        const resultado = await restablecerConEnlace(token, passwordNueva);
+        if (!resultado.ok) return NextResponse.json({ error: resultado.error }, { status: 400 });
 
         return NextResponse.json({ success: true });
     } catch (error) {

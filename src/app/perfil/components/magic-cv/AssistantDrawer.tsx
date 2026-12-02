@@ -17,6 +17,8 @@ export interface AssistantMessage {
     text: string;
     propuestaCambio?: PropuestaCambio;
     propuestaAplicada?: boolean;
+    /** Saludo, límite del día o error: se muestra, pero no se manda a la IA como parte de la conversación. */
+    soloLocal?: boolean;
 }
 
 export interface AssistantDrawerProps {
@@ -32,6 +34,8 @@ export interface AssistantDrawerProps {
     onChangeFocusSection: (section: AssistantSection) => void;
     onApplyProposal: (propuesta: PropuestaCambio, messageIndex: number) => void;
     onRevertProposal: (propuesta: PropuestaCambio, messageIndex: number) => void;
+    /** RN-GEN-02 (KAN-48): cuántos mensajes quedan hoy; sin mensajes, la caja se desactiva. */
+    uso?: { restantes: number; mensaje: string } | null;
 }
 
 function AssistantDrawerImpl({
@@ -47,7 +51,9 @@ function AssistantDrawerImpl({
     onChangeFocusSection,
     onApplyProposal,
     onRevertProposal,
+    uso = null,
 }: AssistantDrawerProps) {
+    const sinMensajes = uso?.restantes === 0;
     const chatEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -162,17 +168,22 @@ function AssistantDrawerImpl({
                         value={userInput}
                         onChange={(e) => onChangeUserInput(e.target.value)}
                         placeholder="Ej: ¿Cómo mejoro mi extracto?"
-                        disabled={sendingChat}
+                        disabled={sendingChat || sinMensajes}
                         className="flex-1 text-xs p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-violet-500 text-gray-800 font-medium disabled:opacity-50 transition-colors"
                     />
                     <button
                         type="submit"
-                        disabled={sendingChat || !userInput.trim()}
+                        disabled={sendingChat || sinMensajes || !userInput.trim()}
                         className="p-2.5 bg-gradient-to-br from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 text-white rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shadow-md disabled:shadow-none"
                     >
                         <Send className="w-4 h-4" />
                     </button>
                 </div>
+                {uso && (
+                    <p className={`mt-2 text-[11px] font-medium ${sinMensajes ? "text-red-700" : "text-gray-500"}`} role="status">
+                        {uso.mensaje}
+                    </p>
+                )}
             </form>
         </div>
     );

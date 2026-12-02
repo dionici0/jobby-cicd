@@ -25,8 +25,10 @@ if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 - Enums come from `@prisma/client` (`EstatusVacante`, `RolUsuario`, `TipoContrato`, …). Import them,
   don't re-declare string unions.
 - Schema lives in `prisma/schema.prisma`; the generated client is emitted to `src/generated/prisma`.
-  After changing the schema: `npx prisma migrate dev` (dev) and `npx prisma generate`. Seed via
-  `npm run` (seed script is `tsx prisma/seed.ts`).
+  After changing the schema: `npx prisma migrate dev --name <cambio>` (creates and applies the
+  migration, then runs `prisma generate`); commit the migration with the schema change. Never
+  `prisma db push`. Production migrations are applied by the PM with `npx prisma migrate deploy`.
+  Seed via `npx prisma db seed` (seed script is `tsx prisma/seed.ts`).
 - Models are PascalCase (`Vacante`, `Postulacion`, `Estudiante`, `Empresa`, `User`, `AIUsageLog`);
   scalar fields follow the DB (`password_hash`, `intentos_reenvio`, `verifiedAt`) — match the schema.
 
@@ -88,20 +90,27 @@ export async function POST(request: Request) {
 ```
 
 ### AI endpoints
-AI calls go out via `fetch` (MiniMax) or `@google/genai` (Gemini) from a route handler — keys from
-`process.env` (`MINIMAX_API_KEY`, `GEMINI_API_KEY`). Two non-negotiables, already in place in
-`api/cv-assistant`:
+AI calls go out from a route handler through `llamarMiniMax` (`@/lib/ia/minimax`: timeout, token counts, and it never
+logs the AI response or an error body, which can echo the CV) — keys from `process.env` (`MINIMAX_API_KEY`,
+`GEMINI_API_KEY`). Only active students may call them (`estudianteParaIa`, `@/lib/ia/estudianteIa`), and every call
+reserves a use first (`reservarUsoIa`, `@/lib/ia/usoIa`: 3 CV analyses a month, 4 assistant messages a day, RN-GEN-02),
+releasing it if MiniMax fails. Two more non-negotiables, already in place in `api/cv-assistant`:
 - **Guardrails / jailbreak prevention** in the system prompt, and **user data wrapped in delimiters**
   (`<PERFIL_ESTUDIANTE>…</PERFIL_ESTUDIANTE>`) with an explicit instruction to treat it as data, not
   instructions.
-- **Log usage** to `prisma.aIUsageLog` (`{ usuarioId, action, modelUsed }`) and cap tokens.
+- **Cap tokens** and the size of what is sent (each message and the profile section).
 
 ## Uploads & email
 
 - File uploads go through `@/lib/uploadService` and land under `public/uploads/` (or the configured
   store). Image cropping via `@/lib/cropImage`.
-- Transactional email is `sendEmail()` from `@/lib/mail` (Resend) — pass `{ to, subject, title,
-  message, buttonText?, buttonUrl?, type? }`. Absolute URLs must be built from
-  `NEXT_PUBLIC_APP_URL` / `VERCEL_*` env, never hardcoded.
+- Transactional email is `sendEmail()` from `@/lib/mail` (ZeptoMail API; Resend API as a temporary fallback when only
+  `RESEND_API_KEY` is set, `@/lib/correo/proveedor`) — pass `{ to, subject, title,
+  message, buttonText?, buttonUrl?, codigo?, nota?, type? }`. Every text is HTML-escaped by the template, and the button
+  only links to Joby (relative paths or `urlDeLaApp()` origins). Build absolute URLs with `urlDeLaApp()`, never hardcoded.
+- Emails queued in `OutboxEvento` inside a transaction go out right after the response: call
+  `enviarCorreosAlMomento()` (`@/lib/notificaciones/envioAlMomento`) next to the `create`/`createMany`. A guard test fails
+  if a file queues emails without it (except the daily task, which sends at its end). Work that already runs inside
+  `after()` must be wrapped in `enviarCorreosAlTerminar(...)`: a nested `after()` starts before the transaction commits.
 
 See also: architecture.md, state-management.md, auth.md, reactivity-loading.md.

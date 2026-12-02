@@ -32,12 +32,8 @@ export function ToggleComunidad({ initialValue }: ToggleComunidadProps) {
         setEnabled(next); // optimistic
         startTransition(async () => {
             try {
-                const res = await actualizarConfiguracionComunidadAction({
-                    presenciaSocialActiva: next,
-                    permitirPropuestas: false,
-                    mostrarEnInternet: false,
-                    biografiaCorta: null,
-                });
+                // HZ-109: solo este campo; la presentación y las propuestas quedan como estaban
+                const res = await actualizarConfiguracionComunidadAction({ presenciaSocialActiva: next });
                 if (!res?.success) {
                     setEnabled(!next); // rollback
                     toast.error(res?.error || "No se pudo guardar el cambio.");

@@ -1,38 +1,42 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { RolUsuario } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/session";
+import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 
-export async function updateOpcionesCompartir(data: {
-    perfil_publico?: boolean;
-    compartir_experiencia?: boolean;
-    compartir_proyectos?: boolean;
-    compartir_habilidades?: boolean;
-    compartir_idiomas?: boolean;
-    compartir_educacion?: boolean;
-}) {
-    const session = await getSession();
-    if (!session || !session.userId) {
+/**
+ * Los interruptores de «Compartir mi Perfil». Solo estos: el objeto viene del navegador y antes se guardaba tal cual
+ * en el estudiante (cualquier campo). RN-GEN-03 (DEC-059): `compartir_cv` decide si el CV se abre desde `/p`.
+ */
+const opcionesCompartirSchema = z.object({
+    perfil_publico: z.boolean(),
+    compartir_experiencia: z.boolean(),
+    compartir_proyectos: z.boolean(),
+    compartir_habilidades: z.boolean(),
+    compartir_idiomas: z.boolean(),
+    compartir_educacion: z.boolean(),
+    compartir_cv: z.boolean(),
+}).partial().strict();
+
+export type OpcionesCompartir = z.infer<typeof opcionesCompartirSchema>;
+
+export async function updateOpcionesCompartir(data: OpcionesCompartir) {
+    const usuario = await getUsuarioAutenticado({ incluirDetalles: false, rolesPermitidos: [RolUsuario.ESTUDIANTE] });
+    if (!usuario?.estudiante) {
         throw new Error("No autorizado");
     }
 
-    // Buscamos el registro del estudiante correspondiente al usuario de la sesión
-    const user = await prisma.user.findUnique({
-        where: { id: session.userId },
-        include: { estudiante: true }
-    });
-
-    if (!user || !user.estudiante) {
-        throw new Error("Perfil de estudiante no encontrado");
+    const opciones = opcionesCompartirSchema.safeParse(data);
+    if (!opciones.success || Object.keys(opciones.data).length === 0) {
+        throw new Error("Opciones de privacidad inválidas");
     }
 
-    // Actualizamos las preferencias de privacidad
     await prisma.estudiante.update({
-        where: { id: user.estudiante.id },
-        data
+        where: { id: usuario.estudiante.id },
+        data: opciones.data,
     });
 
-    // Revalidamos la ruta del perfil para que la UI se actualice
     revalidatePath("/perfil");
 
     return { success: true };

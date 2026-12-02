@@ -6,6 +6,15 @@ import { obtenerOCrearPerfilComunidad, existeBloqueoBilateral } from "@/actions/
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { emitirEventoPerfil } from "@/lib/chatPubSub";
 import { invalidarCacheBandeja } from "@/actions/chat/mensajes";
+import {
+    AVISO_CUENTA_NO_DISPONIBLE,
+    PERFIL_VISIBLE,
+    SELECT_VISIBILIDAD_ESTUDIANTE,
+    estudianteVisible,
+    perfilVisible,
+    SELECT_VISIBILIDAD_PERFIL,
+} from "@/lib/cuentas/visibilidad";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
 
 export interface EnviarInvitacionInput {
     contexto: "POSTULACION" | "PROPUESTA_DIRECTA";
@@ -21,6 +30,7 @@ const URL_REGEX = /(https?:\/\/|www\.|\.com|\.org|\.net|\.edu)/i;
  * Envía una invitación formal de contacto con consentimiento previo (Empresa -> Estudiante).
  */
 export async function enviarInvitacionConversarAction(input: EnviarInvitacionInput) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario) {
         return { success: false, error: "No autorizado. Inicie sesión para continuar." };
@@ -64,7 +74,8 @@ export async function enviarInvitacionConversarAction(input: EnviarInvitacionInp
                 vacante: true,
                 estudiante: {
                     include: {
-                        perfilComunidad: true
+                        perfilComunidad: true,
+                        ...SELECT_VISIBILIDAD_ESTUDIANTE
                     }
                 }
             }
@@ -76,6 +87,11 @@ export async function enviarInvitacionConversarAction(input: EnviarInvitacionInp
 
         if (postulacion.vacante.empresaId !== usuario.empresa.id) {
             return { success: false, error: "No tiene permisos para contactar a un candidato de otra empresa." };
+        }
+
+        // RN-GEN-05: no se invita a una cuenta que ya no se muestra.
+        if (!postulacion.estudiante || !estudianteVisible(postulacion.estudiante)) {
+            return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
         }
 
         // Regla inviolable D01/D05: Respeto estricto de la ventana de gracia de 5 minutos
@@ -122,11 +138,16 @@ export async function enviarInvitacionConversarAction(input: EnviarInvitacionInp
 
         const receptorPerfil = await prisma.perfilComunidad.findUnique({
             where: { id: input.estudiantePerfilId },
-            include: { estudiante: true }
+            include: { estudiante: { select: SELECT_VISIBILIDAD_ESTUDIANTE } }
         });
 
         if (!receptorPerfil || !receptorPerfil.estudianteId) {
             return { success: false, error: "El estudiante receptor no existe." };
+        }
+
+        // RN-GEN-05: no se invita a una cuenta que ya no se muestra.
+        if (!estudianteVisible(receptorPerfil.estudiante)) {
+            return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
         }
 
         // Regla de privacidad: el estudiante debe haber habilitado permitirPropuestas
@@ -219,6 +240,7 @@ export async function enviarInvitacionConversarAction(input: EnviarInvitacionInp
  * Responde a una invitación recibida (Estudiante: ACEPTAR o RECHAZAR).
  */
 export async function responderInvitacionAction(input: { solicitudId: number; respuesta: "ACEPTAR" | "RECHAZAR" }) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "Solo el estudiante destinatario puede responder a esta invitación." };
@@ -230,11 +252,23 @@ export async function responderInvitacionAction(input: { solicitudId: number; re
     }
 
     const solicitud = await prisma.solicitudContacto.findUnique({
-        where: { id: input.solicitudId }
+        where: { id: input.solicitudId },
+        include: { emisorPerfil: { select: SELECT_VISIBILIDAD_PERFIL } }
     });
 
     if (!solicitud || solicitud.receptorPerfilId !== perfilInfo.perfil.id) {
         return { success: false, error: "La invitación no existe o no está dirigida a su perfil." };
+    }
+    const { emisorPerfilId } = solicitud;
+    const receptorPerfilId = perfilInfo.perfil.id;
+    // RN-CTA-19: el perfil que invitó ya no existe
+    if (emisorPerfilId === null) {
+        return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
+    }
+
+    // RN-GEN-05: no se abre una conversación con una cuenta que ya no se muestra.
+    if (input.respuesta === "ACEPTAR" && !perfilVisible(solicitud.emisorPerfil)) {
+        return { success: false, error: AVISO_CUENTA_NO_DISPONIBLE };
     }
 
     if (solicitud.estatus !== "PENDIENTE") {
@@ -252,7 +286,7 @@ export async function responderInvitacionAction(input: { solicitudId: number; re
     }
 
     // Verificar bloqueo bilateral
-    const bloqueado = await existeBloqueoBilateral(solicitud.emisorPerfilId, perfilInfo.perfil.id);
+    const bloqueado = await existeBloqueoBilateral(emisorPerfilId, perfilInfo.perfil.id);
     if (bloqueado) {
         return { success: false, error: "No se puede responder debido a un bloqueo de privacidad activo." };
     }
@@ -269,7 +303,7 @@ export async function responderInvitacionAction(input: { solicitudId: number; re
         revalidatePath("/mensajes");
         invalidarCacheSolicitudes();
 
-        emitirEventoPerfil(solicitud.emisorPerfilId, {
+        emitirEventoPerfil(emisorPerfilId, {
             tipo: "SOLICITUD_RESPONDIDA",
             solicitudId: solicitud.id,
             estatus: "RECHAZADA",
@@ -300,8 +334,8 @@ export async function responderInvitacionAction(input: { solicitudId: number; re
                 ultimoMensajeAt: ahora,
                 participantes: {
                     create: [
-                        { perfilId: solicitudActualizada.emisorPerfilId },
-                        { perfilId: solicitudActualizada.receptorPerfilId }
+                        { perfilId: emisorPerfilId },
+                        { perfilId: receptorPerfilId }
                     ]
                 }
             }
@@ -315,14 +349,14 @@ export async function responderInvitacionAction(input: { solicitudId: number; re
     invalidarCacheBandeja();
 
     // Notificar en tiempo real a ambos perfiles
-    emitirEventoPerfil(solicitud.emisorPerfilId, {
+    emitirEventoPerfil(emisorPerfilId, {
         tipo: "SOLICITUD_RESPONDIDA",
         solicitudId: solicitud.id,
         estatus: "ACEPTADA",
         conversacionId: resultado.id,
         timestamp: Date.now()
     });
-    emitirEventoPerfil(solicitud.receptorPerfilId, {
+    emitirEventoPerfil(receptorPerfilId, {
         tipo: "CONVERSACION",
         conversacionId: resultado.id,
         timestamp: Date.now()
@@ -339,6 +373,7 @@ export async function responderInvitacionAction(input: { solicitudId: number; re
  * Permite a la empresa cancelar una invitación que envió mientras esté PENDIENTE.
  */
 export async function cancelarInvitacionAction(input: { solicitudId: number }) {
+    if (!estaEncendido("chat")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.empresa) {
         return { success: false, error: "Solo la empresa emisora puede cancelar una invitación." };
@@ -385,7 +420,9 @@ const _obtenerSolicitudesPorPerfilCache = unstable_cache(
                 where: {
                     receptorPerfilId: perfilId,
                     estatus: "PENDIENTE",
-                    expiraAt: { gt: new Date() }
+                    expiraAt: { gt: new Date() },
+                    // RN-GEN-05: la invitación de una cuenta que ya no se muestra no aparece.
+                    emisorPerfil: PERFIL_VISIBLE
                 },
                 include: {
                     emisorPerfil: {
@@ -412,7 +449,9 @@ const _obtenerSolicitudesPorPerfilCache = unstable_cache(
             }),
             prisma.solicitudContacto.findMany({
                 where: {
-                    emisorPerfilId: perfilId
+                    emisorPerfilId: perfilId,
+                    // RN-GEN-05: tampoco la enviada a una cuenta que ya no se muestra.
+                    receptorPerfil: PERFIL_VISIBLE
                 },
                 include: {
                     receptorPerfil: {
@@ -451,6 +490,7 @@ const _obtenerSolicitudesPorPerfilCache = unstable_cache(
  * Cacheada por 10s con tag global para optimizar polling del dock flotante.
  */
 export async function obtenerSolicitudesContactoAction() {
+    if (!estaEncendido("chat")) return { recibidas: [], enviadas: [] };
     const usuario = await getUsuarioAutenticado();
     if (!usuario) {
         return { recibidas: [], enviadas: [] };
@@ -468,5 +508,6 @@ export async function obtenerSolicitudesContactoAction() {
  * Invalida la caché de solicitudes de contacto. Llamar al crear/responder/cancelar invitaciones.
  */
 export async function invalidarCacheSolicitudes() {
+    if (!estaEncendido("chat")) return;
     revalidateTag("chat-solicitudes", "max");
 }

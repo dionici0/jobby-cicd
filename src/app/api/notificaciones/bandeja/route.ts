@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
+import { SELECT_ACTOR_NOTIFICACION, describirActorNotificacion } from "@/lib/notificaciones/actorNotificacion";
+import { contarPostulacionesSinAbrir, type PostulacionesNuevas } from "@/lib/notificaciones/postulacionesNuevas";
+import { permisosEmpresa } from "@/lib/empresas/permisosEmpresa";
+import { filtroAvisosVisibles } from "@/lib/notificaciones/avisosVisibles";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +14,7 @@ export const dynamic = "force-dynamic";
  *  - revision actual del usuario
  *  - noLeidas
  *  - recientes: las últimas 10 notificaciones para alimentar el dropdown
+ *  - postulacionesNuevas (solo empresas): las que todavía no abre, por vacante (RN-NOT-02, DEC-068, KAN-43)
  *
  * El cliente hace polling cada 30s. Cuando la revision cambia, vuelve a llamar
  * para refrescar la lista.
@@ -22,48 +27,35 @@ export async function GET() {
         }
 
         const usuario = await prisma.user.findUnique({
-            where: { id: session.userId, activo: true },
-            select: { id: true }
+            where: { id: session.userId, estadoCuenta: "ACTIVA" },
+            select: { id: true, empresa: { select: { id: true, estatus_verificacion: true, primeraAprobacionAt: true } } }
         });
 
         if (!usuario) {
             return NextResponse.json({ ok: false, error: "Usuario inactivo o suspendido" }, { status: 403 });
         }
 
-        const [bandeja, noLeidas, recientes] = await Promise.all([
+        // Solo cuenta mientras abrir el expediente la marque «Vista» (aprobada o en correcciones): suspendida no ve a sus
+        // candidatos y en revisión no cambia su estado (RN-EMP-07, KAN-37; revisión de KAN-43)
+        const empresa = usuario.empresa && permisosEmpresa(usuario.empresa).avanzarCandidatos ? usuario.empresa : null;
+        const [bandeja, noLeidas, recientes, postulacionesNuevas] = await Promise.all([
             prisma.bandejaEstado.upsert({
                 where: { usuarioId: usuario.id },
                 create: { usuarioId: usuario.id, revision: BigInt(1) },
                 update: {},
             }),
             prisma.notificacion.count({
-                where: { usuarioId: usuario.id, leidaAt: null },
+                where: { usuarioId: usuario.id, leidaAt: null, ...filtroAvisosVisibles() },
             }),
             prisma.notificacion.findMany({
-                where: { usuarioId: usuario.id },
+                where: { usuarioId: usuario.id, ...filtroAvisosVisibles() },
                 orderBy: { createdAt: "desc" },
                 take: 10,
                 include: {
-                    actorPerfil: {
-                        select: {
-                            id: true,
-                            estudiante: {
-                                select: {
-                                    nombre: true,
-                                    apellidoPaterno: true,
-                                    foto_perfil_url: true,
-                                },
-                            },
-                            empresa: {
-                                select: {
-                                    nombre_comercial: true,
-                                    logo_url: true,
-                                },
-                            },
-                        },
-                    },
+                    actorPerfil: { select: SELECT_ACTOR_NOTIFICACION },
                 },
             }),
+            empresa ? contarPostulacionesSinAbrir(empresa.id) : Promise.resolve<PostulacionesNuevas | null>(null),
         ]);
 
         return NextResponse.json({
@@ -79,13 +71,9 @@ export async function GET() {
                 datos: n.datos,
                 leidaAt: n.leidaAt,
                 createdAt: n.createdAt,
-                actor: n.actorPerfil ? {
-                    nombre: n.actorPerfil.estudiante
-                        ? `${n.actorPerfil.estudiante.nombre} ${n.actorPerfil.estudiante.apellidoPaterno}`
-                        : n.actorPerfil.empresa?.nombre_comercial ?? null,
-                    avatar: n.actorPerfil.estudiante?.foto_perfil_url ?? n.actorPerfil.empresa?.logo_url ?? null,
-                } : null,
+                actor: describirActorNotificacion(n.actorPerfil),
             })),
+            ...(postulacionesNuevas ? { postulacionesNuevas } : {}),
         }, {
             headers: {
                 "Cache-Control": "private, no-cache, no-store, must-revalidate",

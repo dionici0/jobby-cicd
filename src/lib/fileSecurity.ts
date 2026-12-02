@@ -1,3 +1,4 @@
+import { MAX_BYTES_ARCHIVO } from "@/lib/limitesSubida";
 /**
  * Utilidades de ciberseguridad para validación estricta de archivos en el servidor.
  * Protege contra:
@@ -84,7 +85,7 @@ export async function validarImagenSegura(
     }
 
     if (archivo.size > maxBytes) {
-        const mb = (maxBytes / (1024 * 1024)).toFixed(1);
+        const mb = Number((maxBytes / (1024 * 1024)).toFixed(1)); // «4», no «4.0»
         return { valido: false, error: `La imagen no debe pesar más de ${mb} MB.` };
     }
 
@@ -124,7 +125,7 @@ export async function validarImagenSegura(
  */
 export async function validarPdfSeguro(
     archivo: File | null | undefined,
-    maxBytes: number = 5 * 1024 * 1024
+    maxBytes: number = MAX_BYTES_ARCHIVO
 ): Promise<{
     valido: boolean;
     error?: string;
@@ -135,7 +136,7 @@ export async function validarPdfSeguro(
     }
 
     if (archivo.size > maxBytes) {
-        const mb = (maxBytes / (1024 * 1024)).toFixed(1);
+        const mb = Number((maxBytes / (1024 * 1024)).toFixed(1)); // «4», no «4.0»
         return { valido: false, error: `El archivo no debe exceder ${mb} MB.` };
     }
 

@@ -37,7 +37,8 @@ beforeEach(() => {
 describe("ProfileHeaderEditor", () => {
     it.each([
         [EstatusEmpresa.SIN_ENVIAR, "Perfil sin enviar", true],
-        [EstatusEmpresa.PENDIENTE, "En revisi\u00f3n", true],
+        // RN-EMP-13 (DEC-016): en revisión no se edita
+        [EstatusEmpresa.PENDIENTE, "En revisi\u00f3n", false],
         [EstatusEmpresa.REQUIERE_CAMBIOS, "Correcci\u00f3n requerida", true],
         [EstatusEmpresa.APROBADA, "Cuenta verificada", false],
         [EstatusEmpresa.RECHAZADA, "Solicitud rechazada", false],

@@ -157,7 +157,7 @@ export default function AcercaDePage({
                 <h3 className="text-lg font-bold">Postulación y Filtro</h3>
               </div>
               <p className="text-sm text-muted-foreground">
-                Los alumnos de los últimos cuatrimestres aplican a las vacantes alineadas con su carrera. Las empresas evalúan los perfiles y coordinan entrevistas directo en el portal.
+                Cualquier estudiante o egresado con su cuenta verificada se postula a las vacantes que le interesan, sin importar su cuatrimestre. Las empresas evalúan los perfiles y coordinan entrevistas directo en el portal.
               </p>
             </div>
           </div>

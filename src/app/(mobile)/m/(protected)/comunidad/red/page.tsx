@@ -1,5 +1,4 @@
-import { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { redirect, notFound } from "next/navigation";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import {
     obtenerConexionesAction,
@@ -7,12 +6,13 @@ import {
 } from "@/actions/comunidad/conexiones";
 import { RedEstudiantilClient } from "@/components/comunidad/RedEstudiantilClient";
 import { MobileHeader } from "@/components/mobile/MobileHeader";
+import { estaEncendido, metadatosSiEncendido } from "@/lib/interruptores";
 
-export const metadata: Metadata = {
+export const generateMetadata = metadatosSiEncendido("comunidad", {
     title: "Mi red",
     description:
         "Conecta con compañeros de tu carrera en la UT Chetumal.",
-};
+});
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +21,7 @@ interface PageProps {
 }
 
 export default async function MobileRedPage({ searchParams }: PageProps) {
+    if (!estaEncendido("comunidad")) notFound();
     const usuario = await getUsuarioAutenticado({ incluirDetalles: false });
 
     if (!usuario) {
@@ -44,6 +45,7 @@ export default async function MobileRedPage({ searchParams }: PageProps) {
             <MobileHeader title="Mi red" showBack backHref="/m/comunidad" />
             <div className="m-page px-4 pt-2 pb-6">
                 <RedEstudiantilClient
+                chatDisponible={estaEncendido("chat")}
                     tabInicial={tabInicial}
                     conexionesIniciales={conexiones as any}
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any

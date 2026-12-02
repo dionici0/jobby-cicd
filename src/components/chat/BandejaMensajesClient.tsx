@@ -30,14 +30,13 @@ import {
     X,
     Loader2
 } from "lucide-react";
-
-const MESES_ABREV = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+import { formatearInstante } from "@/lib/fechasChetumal";
+import { AVISO_CUENTA_NO_DISPONIBLE } from "@/lib/cuentas/visibilidad";
+import { contraparteDisponible, nombreDeContraparte } from "@/components/chat/contraparte";
 
 function formatearFechaCorta(fechaInput: string | Date) {
     if (!fechaInput) return "";
-    const d = new Date(fechaInput);
-    if (isNaN(d.getTime())) return "";
-    return `${d.getDate()} ${MESES_ABREV[d.getMonth()]}`;
+    return formatearInstante(fechaInput, "diaMes");
 }
 
 function reproducirSonidoNotificacion() {
@@ -140,6 +139,8 @@ export function BandejaMensajesClient({
 
     const conversacionActiva = conversaciones.find(c => c.id === conversacionActivaId) || null;
     const esEstudiante = !!usuario?.estudiante;
+    // RN-GEN-05: con una cuenta que ya no se muestra queda el historial, sin poder responderle.
+    const puedeResponder = contraparteDisponible(conversacionActiva?.contraparte);
 
     const contraparteParticipante = conversacionActiva?.participantes?.find(
         (p: any) => p.perfilId !== perfilComunidad?.id
@@ -508,8 +509,7 @@ export function BandejaMensajesClient({
                                 {conversaciones.map(conv => {
                                     const activa = conv.id === conversacionActivaId;
                                     const contraparte = conv.contraparte;
-                                    const nombre = contraparte?.empresa?.nombre_comercial ||
-                                        (contraparte?.estudiante ? `${contraparte.estudiante.nombre} ${contraparte.estudiante.apellidoPaterno}` : "Contacto");
+                                    const nombre = nombreDeContraparte(contraparte, "Contacto");
                                     const logo = contraparte?.empresa?.logo_url || contraparte?.estudiante?.foto_perfil_url;
 
                                     return (
@@ -692,10 +692,7 @@ export function BandejaMensajesClient({
 
                                 <div className="min-w-0">
                                     <h3 className="font-bold text-gray-900 text-base truncate">
-                                        {conversacionActiva.contraparte?.empresa?.nombre_comercial ||
-                                            (conversacionActiva.contraparte?.estudiante
-                                                ? `${conversacionActiva.contraparte.estudiante.nombre} ${conversacionActiva.contraparte.estudiante.apellidoPaterno}`
-                                                : "Contacto")}
+                                        {nombreDeContraparte(conversacionActiva.contraparte, "Contacto")}
                                     </h3>
                                     <div className="flex items-center gap-2">
                                         {conversacionActiva.vacante && (
@@ -719,7 +716,7 @@ export function BandejaMensajesClient({
                                             <span suppressHydrationWarning className="text-[11px] text-stone-500 font-medium flex items-center gap-1.5 bg-stone-100 dark:bg-stone-800 px-2 py-0.5 rounded-md">
                                                 <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
                                                 {contraparteUltimaLecturaAt
-                                                    ? `Visto ${new Date(contraparteUltimaLecturaAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                                                    ? `Visto ${formatearInstante(contraparteUltimaLecturaAt, "hora")}`
                                                     : "Desconectado"}
                                             </span>
                                         )}
@@ -728,7 +725,7 @@ export function BandejaMensajesClient({
                             </div>
 
                             {/* Acciones de cabecera */}
-                            {esEstudiante && conversacionActiva.contexto !== "CONEXION_ESTUDIANTIL" && (
+                            {esEstudiante && puedeResponder && conversacionActiva.contexto !== "CONEXION_ESTUDIANTIL" && (
                                 <button
                                     onClick={() => setModalCompartirOpen(true)}
                                     className="px-3.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs rounded-xl flex items-center gap-1.5 transition-colors border border-teal-200/60"
@@ -845,7 +842,7 @@ export function BandejaMensajesClient({
                                                         esMio ? "text-teal-100" : "text-gray-400"
                                                     }`}
                                                 >
-                                                    <span suppressHydrationWarning>{new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                                                    <span suppressHydrationWarning>{formatearInstante(msg.createdAt, "hora")}</span>
                                                     {esMio && (
                                                         msg.secuencia <= contraparteLecturaSecuencia ? (
                                                             <span title="Visto por el destinatario" className="flex items-center gap-0.5 font-bold text-cyan-200">
@@ -881,7 +878,8 @@ export function BandejaMensajesClient({
                                     <button
                                         type="button"
                                         onClick={() => setModalCompartirOpen(true)}
-                                        className="p-3 text-gray-400 hover:text-teal-600 hover:bg-teal-50 rounded-2xl transition-colors shrink-0"
+                                        disabled={!puedeResponder}
+                                        className="p-3 text-gray-400 hover:text-teal-600 hover:bg-teal-50 rounded-2xl transition-colors shrink-0 disabled:opacity-40 disabled:pointer-events-none"
                                         title="Compartir documento de mi biblioteca"
                                     >
                                         <Paperclip className="w-5 h-5" />
@@ -892,15 +890,15 @@ export function BandejaMensajesClient({
                                     type="text"
                                     value={textoMensaje}
                                     onChange={(e) => setTextoMensaje(e.target.value)}
-                                    placeholder="Escribe un mensaje seguro..."
+                                    placeholder={puedeResponder ? "Escribe un mensaje seguro..." : AVISO_CUENTA_NO_DISPONIBLE}
                                     maxLength={2000}
-                                    disabled={enviando}
+                                    disabled={enviando || !puedeResponder}
                                     className="flex-1 px-4 py-3 text-sm rounded-2xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium"
                                 />
 
                                 <button
                                     type="submit"
-                                    disabled={enviando || !textoMensaje.trim()}
+                                    disabled={enviando || !puedeResponder || !textoMensaje.trim()}
                                     className="p-3 bg-teal-600 hover:bg-teal-700 text-white rounded-2xl font-bold transition-all shadow-md shadow-teal-100 disabled:opacity-40 shrink-0"
                                 >
                                     {enviando ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}

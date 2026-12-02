@@ -1,14 +1,42 @@
-import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { sendEmail } from "@/lib/mail";
+import { claveAntiduplicados } from "@/lib/correo/zeptomail";
+import { proveedorDeCorreo } from "@/lib/correo/proveedor";
 import { bloquearPostulacion } from "@/lib/postulaciones/transaccion";
-import { EstatusPostulacion, type OutboxEvento } from "@prisma/client";
+import { consultaDelCorreoAlAdmin } from "@/lib/soporte/perfilesConsulta";
+import { Prisma, type OutboxEvento } from "@prisma/client";
 
 const LEASE_MS = 2 * 60 * 1000;
 
-/** La deduplicacion del proveedor tiene una ventana finita; no garantiza entrega unica. */
-export async function procesarOutboxEventos(limite = 25) {
+/**
+ * RN-NOT-03 (DEC-053, KAN-43): correos que ya no se mandan y que pudieron quedar en la cola antes del cambio: la
+ * postulación nueva (ahora va a la campana y al resumen), «En revisión» y «Vista» (solo campana) y los de la
+ * acreditación de experiencias (solo campana, PM 2026-11-22).
+ */
+export function correoRetirado(ev: Pick<OutboxEvento, "tipo" | "claveDeduplicacion">): boolean {
+    if (ev.tipo === "POSTULACION_DISPONIBLE" || ev.tipo === "RECORDATORIO_ACREDITACION" || ev.tipo === "INSIGNIA_OTORGADA") return true;
+    return ev.tipo === "CAMBIO_ESTATUS" && /^postulacion-estatus:\d+:(EN_REVISION|VISTA):/.test(ev.claveDeduplicacion);
+}
+
+let avisoSinClave = false;
+
+/**
+ * La deduplicacion del proveedor dura 24 horas; no garantiza entrega unica.
+ *
+ * - `soloNuevos` (envío al momento, KAN-29): solo los que nunca se intentaron. Los reintentos (3, 9 y 27 minutos de
+ *   espera, cuatro intentos) quedan para la tarea diaria, así una falla de ZeptoMail de unos minutos no los agota.
+ * - Sin clave de correo (ZEPTOMAIL_TOKEN, o RESEND_API_KEY de respaldo) no se toca la cola: los correos esperan en
+ *   PENDIENTE, sin gastar intentos, hasta que haya clave. Así un `next dev` sin clave contra una base compartida tampoco
+ *   marca como enviados correos que no salieron.
+ */
+export async function procesarOutboxEventos(limite = 25, opciones: { soloNuevos?: boolean } = {}) {
+    if (!proveedorDeCorreo()) {
+        if (!avisoSinClave) console.warn("[correo] Sin clave de correo: la cola de correos no se procesa; esperan en PENDIENTE.");
+        avisoSinClave = true;
+        return { procesados: 0, omitidos: 0, errores: 0 };
+    }
     const cantidad = Number.isFinite(limite) ? Math.max(1, Math.min(100, Math.trunc(limite))) : 25;
+    const soloNuevos = opciones.soloNuevos ? Prisma.sql`AND intentos = 0` : Prisma.empty;
     const eventos = await prisma.$transaction(async (tx) => {
         const ahora = new Date();
         // Prisma guarda estos instantes como timestamp UTC sin zona, no en la zona de la sesion SQL.
@@ -16,6 +44,7 @@ export async function procesarOutboxEventos(limite = 25) {
             SELECT * FROM "OutboxEvento"
             WHERE estado = 'PENDIENTE' AND "notBefore" <= (${ahora}::timestamptz AT TIME ZONE 'UTC')
               AND ("bloqueadoHasta" IS NULL OR "bloqueadoHasta" <= (${ahora}::timestamptz AT TIME ZONE 'UTC'))
+              ${soloNuevos}
             ORDER BY "notBefore", id
             LIMIT ${cantidad} FOR UPDATE SKIP LOCKED
         `;
@@ -32,13 +61,15 @@ export async function procesarOutboxEventos(limite = 25) {
     let procesados = 0;
     let omitidos = 0;
     let errores = 0;
-    let diferidos = 0;
 
     for (const ev of eventos) {
         let lease = ev.bloqueadoHasta;
-        // Todo cambio exige el token vigente y no vencido, incluso despues del envio.
+        // Todo cambio exige el token vigente y no vencido, incluso despues del envio. Tambien el mismo
+        // destinatario: si la empresa cambio su correo mientras tanto (RN-EMP-16), no se envia al anterior;
+        // el evento queda para la siguiente corrida, ya con el correo nuevo.
         const propiedad = () => ({
-            id: ev.id, estado: "PENDIENTE", bloqueadoHasta: { equals: lease, gt: new Date() },
+            id: ev.id, estado: "PENDIENTE", destinatarioEmail: ev.destinatarioEmail,
+            bloqueadoHasta: { equals: lease, gt: new Date() },
         });
         try {
             const preparado = await prisma.$transaction(async (tx) => {
@@ -48,29 +79,33 @@ export async function procesarOutboxEventos(limite = 25) {
                 const post = ev.postulacionId !== null && vacante
                     ? await tx.postulacion.findUnique({
                         where: { id: ev.postulacionId },
-                        select: { estatus: true, editableHasta: true },
+                        select: { estatus: true },
                     }) : null;
                 await tx.$queryRaw`SELECT id FROM "OutboxEvento" WHERE id = ${ev.id} FOR UPDATE`;
 
-                const omitir = ev.tipo === "POSTULACION_DISPONIBLE"
-                    ? !post || post.estatus === EstatusPostulacion.CANCELADA
-                    : ev.tipo === "CAMBIO_ESTATUS" && ev.postulacionId !== null && !post;
+                // RN-NOT-03 (KAN-43, DEC-053): los correos que ya no se mandan y quedaron en la cola se descartan. La
+                // campana de la empresa cuenta las postulaciones nuevas y la tarea diaria le manda el resumen.
+                const retirado = correoRetirado(ev);
+                // Propuesta (revisión de KAN-44): el correo de una consulta que un admin ya atendió desde la campana
+                // o la bandeja ya no avisa nada nuevo; no se gasta la cuota en él
+                const consultaId = ev.tipo === "CONSULTA_SOPORTE" ? consultaDelCorreoAlAdmin(ev.claveDeduplicacion) : null;
+                const consulta = consultaId !== null
+                    ? await tx.consultaSoporte.findUnique({ where: { id: consultaId }, select: { atendidaAt: true } }) : null;
+                const consultaAtendida = consultaId !== null && (!consulta || consulta.atendidaAt !== null);
+                const omitir = retirado || consultaAtendida || (ev.tipo === "CAMBIO_ESTATUS" && ev.postulacionId !== null && !post);
                 if (omitir) {
                     const cambio = await tx.outboxEvento.updateMany({
                         where: propiedad(),
                         data: {
                             estado: "OMITIDO", procesadoAt: new Date(), bloqueadoHasta: null,
-                            ultimoError: "La postulacion fue cancelada o ya no existe.",
+                            ultimoError: ev.tipo === "POSTULACION_DISPONIBLE"
+                                ? "Las postulaciones nuevas se avisan en la campana y en el resumen diario."
+                                : retirado ? "Este aviso ya no se manda por correo (KAN-43)."
+                                : consultaAtendida ? "La consulta ya se atendió antes de que saliera el correo (KAN-44)."
+                                : "La postulación ya no existe.",
                         },
                     });
                     return { resultado: cambio.count === 1 ? "omitido" : "perdido" };
-                }
-                if (ev.tipo === "POSTULACION_DISPONIBLE" && post?.editableHasta && post.editableHasta > new Date()) {
-                    const cambio = await tx.outboxEvento.updateMany({
-                        where: propiedad(),
-                        data: { notBefore: post.editableHasta, bloqueadoHasta: null },
-                    });
-                    return { resultado: cambio.count === 1 ? "diferido" : "perdido" };
                 }
 
                 const renovado = new Date(Math.max(Date.now() + LEASE_MS, lease.getTime() + 1));
@@ -78,40 +113,14 @@ export async function procesarOutboxEventos(limite = 25) {
                     where: propiedad(), data: { bloqueadoHasta: renovado },
                 });
                 if (cambio.count !== 1) return { resultado: "perdido" };
-
-                if (ev.tipo === "POSTULACION_DISPONIBLE" && vacante) {
-                    const existente = await tx.notificacion.findFirst({
-                        where: { datos: { path: ["outboxId"], equals: ev.id } }, select: { id: true },
-                    });
-                    if (!existente) {
-                        const usuarioId = vacante.empresa.usuarioId;
-                        await tx.notificacion.create({
-                            data: {
-                                usuarioId, tipo: "GENERAL", titulo: ev.titulo, mensaje: ev.mensaje,
-                                enlace: ev.enlace, datos: { outboxId: ev.id },
-                            },
-                        });
-                        await tx.bandejaEstado.upsert({
-                            where: { usuarioId }, create: { usuarioId, revision: BigInt(1) },
-                            update: { revision: { increment: BigInt(1) } },
-                        });
-                    }
-                }
                 return { resultado: "listo", lease: renovado };
             });
             if (preparado.resultado !== "listo" || !preparado.lease) {
-                if (preparado.resultado === "diferido") diferidos++;
-                else omitidos++;
+                omitidos++;
                 continue;
             }
             lease = preparado.lease;
 
-            const baseUrl = process.env.NEXT_PUBLIC_APP_URL ||
-                (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` :
-                    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined);
-            const buttonUrl = ev.enlace
-                ? /^https?:\/\//i.test(ev.enlace) ? ev.enlace : baseUrl ? new URL(ev.enlace, baseUrl).href : undefined
-                : undefined;
             const type = ev.tipoColor === "SUCCESS" || ev.tipoColor === "WARNING" ||
                 ev.tipoColor === "DANGER" || ev.tipoColor === "INFO" ? ev.tipoColor : "INFO";
             const renovado = new Date(Math.max(Date.now() + LEASE_MS, lease.getTime() + 1));
@@ -126,8 +135,11 @@ export async function procesarOutboxEventos(limite = 25) {
             // Ninguna llamada de red se ejecuta en una transaccion o callback reintentable.
             const resEmail = await sendEmail({
                 to: ev.destinatarioEmail, subject: ev.asunto, title: ev.titulo, message: ev.mensaje,
-                buttonText: ev.enlaceTexto || "Ver en Joby", buttonUrl, type,
-                idempotencyKey: `joby-outbox-${createHash("sha256").update(ev.claveDeduplicacion).digest("hex")}`,
+                // `sendEmail` arma las rutas relativas con `urlDeLaApp()` y quita un botón que no lleve a Joby (HZ-71)
+                buttonText: ev.enlaceTexto || "Ver en Joby", buttonUrl: ev.enlace ?? undefined, type,
+                // ZeptoMail no repite un correo con la misma clave en 24 horas, por si salió y no alcanzó a marcarse. Lleva
+                // el destinatario: si la empresa cambió su correo (RN-EMP-16), el aviso al correo nuevo no es un duplicado
+                idempotencyKey: claveAntiduplicados(`joby-outbox:${ev.claveDeduplicacion}:${ev.destinatarioEmail}`),
             });
             if (!resEmail.success) throw new Error(resEmail.error || "Fallo desconocido al despachar correo.");
             const ack = await prisma.outboxEvento.updateMany({
@@ -156,5 +168,5 @@ export async function procesarOutboxEventos(limite = 25) {
         }
     }
 
-    return { procesados, omitidos, errores, diferidos };
+    return { procesados, omitidos, errores };
 }

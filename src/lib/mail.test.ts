@@ -1,106 +1,137 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CreateEmailOptions, CreateEmailRequestOptions, CreateEmailResponse } from "resend";
-import { sendEmail } from "./mail";
+import { FALTA_CLAVE_CORREO, sendEmail } from "./mail";
+import { enviarConResend } from "@/lib/correo/resend";
+import { enviarConZeptoMail } from "@/lib/correo/zeptomail";
 
-const { send } = vi.hoisted(() => ({
-    send: vi.fn<(payload: CreateEmailOptions, options?: CreateEmailRequestOptions) => Promise<CreateEmailResponse>>(),
-}));
+vi.mock("@/lib/correo/zeptomail", () => ({ enviarConZeptoMail: vi.fn() }));
+vi.mock("@/lib/correo/resend", () => ({ enviarConResend: vi.fn() }));
+const enviar = vi.mocked(enviarConZeptoMail);
+const enviarResend = vi.mocked(enviarConResend);
 
-vi.mock("resend", () => ({
-    Resend: class {
-        emails = { send };
-    },
-}));
-
+const TOKEN = "clave-secreta-de-prueba";
 const mail = {
     to: "student@example.test",
-    subject: "Actualizacion de candidatura",
+    subject: "Actualización de candidatura",
     title: "Tu candidatura",
-    message: "Primera linea\nSegunda linea",
+    message: "Primera línea\nSegunda línea",
 };
 
+beforeEach(() => {
+    enviar.mockReset();
+    enviar.mockResolvedValue({ success: true, id: "req-1" });
+    enviarResend.mockReset();
+    enviarResend.mockResolvedValue({ success: true, id: "re-1" });
+    vi.stubEnv("ZEPTOMAIL_TOKEN", TOKEN);
+    vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://joby.test");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+});
+
+afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+});
+
 describe("sendEmail", () => {
-    beforeEach(() => {
-        send.mockReset();
-        send.mockResolvedValue({ data: { id: "email-test-id" }, error: null, headers: null });
-        vi.spyOn(console, "error").mockImplementation(() => {});
+    it("RN-NOT-01 arma el correo con la plantilla y lo manda por ZeptoMail", async () => {
+        expect(await sendEmail({ ...mail, buttonText: "Ver", buttonUrl: "/mis-postulaciones", idempotencyKey: "clave" }))
+            .toEqual({ success: true, id: "req-1" });
+
+        const [envio, token] = enviar.mock.calls[0];
+        expect(token).toBe(TOKEN);
+        expect(envio).toMatchObject({ to: mail.to, subject: mail.subject, idempotencyKey: "clave" });
+        expect(envio.html).toContain(mail.title);
+        expect(envio.html).toContain('href="https://joby.test/mis-postulaciones"');
+        expect(envio.texto).toContain("Ver: https://joby.test/mis-postulaciones");
     });
 
-    afterEach(() => {
-        vi.restoreAllMocks();
+    it("RN-NOT-01 HZ-71 un texto con HTML sale escapado", async () => {
+        await sendEmail({ ...mail, message: '<a href="https://ejemplo.com">Confirma tus datos aquí</a>' });
+        const { html } = enviar.mock.calls[0][0];
+        expect(html).not.toContain('<a href="https://ejemplo.com">');
+        expect(html).toContain("&lt;a href=");
     });
 
-    it("keeps existing callers working with undefined provider options and default INFO colors", async () => {
-        expect(await sendEmail(mail)).toEqual({ success: true, id: "email-test-id" });
-
-        const expected: CreateEmailOptions = {
-            from: "Joby <no-reply@jobychetumal.online>",
-            to: mail.to,
-            subject: mail.subject,
-            html: expect.any(String),
-        };
-        expect(send).toHaveBeenCalledExactlyOnceWith(expected, undefined);
-        const html = send.mock.calls[0][0].html;
-        expect(html).toContain(mail.title);
-        expect(html).toContain(mail.message);
-        expect(html).toContain("background-color:#4f46e5");
-        expect(html).toContain("color:#e0e7ff");
-        expect(html).not.toContain("<a href=");
+    it("HZ-71 quita el botón que no lleva a Joby y manda el correo sin él", async () => {
+        await sendEmail({ ...mail, buttonText: "Confirma", buttonUrl: "https://ejemplo.com/phishing" });
+        const { html, texto } = enviar.mock.calls[0][0];
+        expect(html).not.toContain("ejemplo.com");
+        expect(html).not.toContain("Confirma");
+        expect(texto).not.toContain("ejemplo.com");
+        expect(console.warn).toHaveBeenCalled();
     });
 
-    it("passes idempotencyKey only in the second SDK argument", async () => {
-        await sendEmail({ ...mail, idempotencyKey: "joby-outbox-test-key" });
-
-        const options: CreateEmailRequestOptions = { idempotencyKey: "joby-outbox-test-key" };
-        expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: mail.to }), options);
-        expect(send.mock.calls[0][0]).not.toHaveProperty("idempotencyKey");
+    it("deja el asunto en una sola línea", async () => {
+        await sendEmail({ ...mail, subject: "Actualización: Vacante\r\nBcc: alguien@ejemplo.com" });
+        expect(enviar.mock.calls[0][0].subject).toBe("Actualización: Vacante Bcc: alguien@ejemplo.com");
     });
 
-    it.each([
-        ["SUCCESS", "#0d9488", "#ccfbf1"],
-        ["WARNING", "#d97706", "#fef3c7"],
-        ["DANGER", "#dc2626", "#fee2e2"],
-        ["INFO", "#4f46e5", "#e0e7ff"],
-    ] as const)("preserves %s colors, message and action link", async (type, background, text) => {
-        await sendEmail({
-            ...mail,
-            type,
-            buttonText: "Ver candidatura",
-            buttonUrl: "https://example.test/mis-postulaciones",
+    it("pasa el código y la nota a la plantilla", async () => {
+        await sendEmail({ ...mail, codigo: "654321", nota: "Vence en 15 minutos." });
+        expect(enviar.mock.calls[0][0].html).toContain("654321</span>");
+        expect(enviar.mock.calls[0][0].texto).toContain("Código: 654321\n\nVence en 15 minutos.");
+    });
+
+    it("devuelve y registra el error de ZeptoMail", async () => {
+        enviar.mockResolvedValue({ success: false, error: "ZeptoMail respondió 400: Invalid request" });
+        expect(await sendEmail(mail)).toEqual({ success: false, error: "ZeptoMail respondió 400: Invalid request" });
+        expect(console.error).toHaveBeenCalledWith("[correo] No se pudo enviar:", "ZeptoMail respondió 400: Invalid request");
+    });
+
+    it.each([new Error("Algo falló"), "texto suelto", null])("no lanza si algo inesperado falla: %j", async (error) => {
+        enviar.mockRejectedValue(error);
+        expect(await sendEmail(mail)).toEqual({
+            success: false, error: error instanceof Error ? error.message : "Error al enviar el correo.",
         });
-
-        const html = send.mock.calls[0][0].html;
-        expect(html).toContain(`background-color:${background}`);
-        expect(html).toContain(`color:${text}`);
-        expect(html).toContain(mail.title);
-        expect(html).toContain(mail.message);
-        expect(html).toContain('href="https://example.test/mis-postulaciones"');
-        expect(html).toContain("Ver candidatura");
     });
 
-    it("returns and logs provider failures", async () => {
-        const error = { name: "validation_error", message: "Provider rejected the payload", statusCode: 422 } as const;
-        send.mockResolvedValue({ data: null, error, headers: null });
+    it("sin ZEPTOMAIL_TOKEN y con RESEND_API_KEY, manda el mismo correo por Resend (respaldo)", async () => {
+        vi.stubEnv("ZEPTOMAIL_TOKEN", "");
+        vi.stubEnv("RESEND_API_KEY", " re_clave ");
 
-        expect(await sendEmail(mail)).toEqual({ success: false, error: error.message });
-        expect(console.error).toHaveBeenCalledWith("Resend Error:", error);
+        expect(await sendEmail({ ...mail, idempotencyKey: "clave" })).toEqual({ success: true, id: "re-1" });
+        expect(enviar).not.toHaveBeenCalled();
+        const [envio, clave] = enviarResend.mock.calls[0];
+        expect(clave).toBe("re_clave");
+        expect(envio).toMatchObject({ to: mail.to, subject: mail.subject, idempotencyKey: "clave" });
+        expect(envio.html).toContain(mail.title);
     });
 
-    it("returns and logs thrown Error messages", async () => {
-        const error = new Error("Provider unavailable");
-        send.mockRejectedValue(error);
-
-        expect(await sendEmail(mail)).toEqual({ success: false, error: error.message });
-        expect(console.error).toHaveBeenCalledWith("Mail Dispatch Error:", error);
+    it("con las dos claves, ZeptoMail tiene prioridad", async () => {
+        vi.stubEnv("RESEND_API_KEY", "re_clave");
+        await sendEmail(mail);
+        expect(enviar).toHaveBeenCalledTimes(1);
+        expect(enviarResend).not.toHaveBeenCalled();
     });
 
-    it.each(["unknown provider failure", null, { reason: "unexpected" }])(
-        "safely handles non-Error exceptions: %j",
-        async (error) => {
-            send.mockRejectedValue(error);
+    it("devuelve y registra el error de Resend", async () => {
+        vi.stubEnv("ZEPTOMAIL_TOKEN", "");
+        vi.stubEnv("RESEND_API_KEY", "re_clave");
+        enviarResend.mockResolvedValue({ success: false, error: "Resend respondió 429 (daily_quota_exceeded): …" });
+        expect(await sendEmail(mail)).toEqual({ success: false, error: "Resend respondió 429 (daily_quota_exceeded): …" });
+        expect(console.error).toHaveBeenCalledWith("[correo] No se pudo enviar:", "Resend respondió 429 (daily_quota_exceeded): …");
+    });
 
-            expect(await sendEmail(mail)).toEqual({ success: false, error: "Error al enviar el correo." });
-            expect(console.error).toHaveBeenCalledWith("Mail Dispatch Error:", error);
-        },
-    );
+    it("HZ-87 sin ninguna clave, fuera de producción, muestra el correo en la terminal y no lo envía", async () => {
+        vi.stubEnv("ZEPTOMAIL_TOKEN", "");
+        vi.stubEnv("NODE_ENV", "development");
+
+        expect(await sendEmail({ ...mail, codigo: "111222" })).toEqual({ success: true, id: undefined });
+        expect(enviar).not.toHaveBeenCalled();
+        expect(enviarResend).not.toHaveBeenCalled();
+        expect(console.info).toHaveBeenCalledWith(expect.stringContaining("Código: 111222"));
+    });
+
+    it("HZ-87 sin ninguna clave, en producción, falla con un error claro", async () => {
+        vi.stubEnv("ZEPTOMAIL_TOKEN", "  ");
+        vi.stubEnv("RESEND_API_KEY", " ");
+        vi.stubEnv("NODE_ENV", "production");
+
+        expect(await sendEmail(mail)).toEqual({ success: false, error: FALTA_CLAVE_CORREO });
+        expect(enviar).not.toHaveBeenCalled();
+        expect(enviarResend).not.toHaveBeenCalled();
+        expect(console.error).toHaveBeenCalledWith(`[correo] ${FALTA_CLAVE_CORREO}`);
+    });
 });

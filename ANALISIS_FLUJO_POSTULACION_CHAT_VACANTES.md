@@ -56,7 +56,7 @@ A continuación se detalla cómo opera cada fase en el código fuente actual:
 5. **Notificaciones Generadas Actualmente al Aceptar:**
    - Se crea un registro en la tabla `Notificacion` vinculada al `usuarioId` del estudiante.
    - Se crea un registro en `OutboxEvento` (`CAMBIO_ESTATUS`) con asunto *"¡Felicidades! Has sido seleccionado/a - [Título de Vacante]"*.
-   - El worker del cron `/api/cron/process-outbox` toma el lote de eventos y envía el correo electrónico a través de **Resend**.
+   - La tarea diaria `/api/cron/diaria` (antes `/api/cron/process-outbox`) toma la cola y envía el correo electrónico a través de **Resend**.
 
 ---
 

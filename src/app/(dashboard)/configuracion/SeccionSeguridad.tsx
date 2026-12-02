@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,7 @@ export default function SeccionSeguridad({ isOpen, onToggle }: SeccionSeguridadP
     const [confirmarPasswordNuevo, setConfirmarPasswordNuevo] = useState("");
     const [passwordLoading, setPasswordLoading] = useState(false);
     const [passwordErrors, setPasswordErrors] = useState<{ [key: string]: string }>({});
+    const router = useRouter();
 
     const handlePasswordSubmit = async (e: FormEvent) => {
         e.preventDefault();
@@ -38,12 +40,14 @@ export default function SeccionSeguridad({ isOpen, onToggle }: SeccionSeguridadP
             if (res.error) {
                 toast.error("Error al cambiar contraseña", { description: res.error });
             } else {
+                // RN-CTA-17: cambiar la contraseña cierra todas las sesiones, también esta
                 toast.success("¡Contraseña actualizada!", {
-                    description: "Tu contraseña ha sido cambiada y se envió una alerta de seguridad por correo.",
+                    description: "Por seguridad cerramos tu sesión en todos tus dispositivos. Entra con tu nueva contraseña.",
                 });
                 setPasswordActual("");
                 setPasswordNuevo("");
                 setConfirmarPasswordNuevo("");
+                router.push("/login");
             }
         } catch {
             toast.error("Ocurrió un error inesperado al cambiar la contraseña.");

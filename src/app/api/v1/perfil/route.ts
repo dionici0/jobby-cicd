@@ -1,205 +1,168 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
+import { cuentaUtilizable } from "@/lib/auth/estadoCuenta";
+import { SELECT_DATOS_ACADEMICOS, datosAcademicos } from "@/lib/estudiantes/datosAcademicos";
+import { marcarPerfilCompletoSiAplica } from "@/lib/syncPerfilEstudiante";
+import { getMunicipios, listaEstados } from "@/lib/ubicacionesMexico";
+import catalogoIdiomas from "@/lib/data/idiomas.json";
+import { MAX_HABILIDADES, normalizarListaHabilidades } from "@/lib/habilidades";
 
 export const dynamic = "force-dynamic";
 
-/**
- * GET /api/v1/perfil — Perfil del estudiante autenticado (móvil).
- * Requiere: Authorization: Bearer <token>, rol ESTUDIANTE.
- * Devuelve la información académica requerida:
- * - matrícula
- * - periodo académico (número y texto amigable)
- * - carrera (id y nombre)
- * - universidad (id, nombre, siglas y tipo_periodo)
- * y demás datos del estudiante para la app móvil.
- */
-export async function GET(request: Request) {
-    try {
-        const session = await getSession(request);
-        if (!session?.userId) {
-            return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-        }
+// Perfil del estudiante para la app móvil (commit f502330, adaptado a develop). Como las demás rutas de `/api/v1`, pide
+// Authorization: Bearer <token>, rol ESTUDIANTE y la cuenta activa (DEC-014: el estado se lee de `estadoCuenta`).
 
-        const usuario = await prisma.user.findUnique({
-            where: { id: session.userId },
+const NO_AUTORIZADO = "No autorizado o perfil no encontrado";
+
+async function estudianteDeLaSesion(
+    request: Request,
+): Promise<{ respuesta: NextResponse } | { usuarioId: number; correo: string; estudianteId: number }> {
+    const session = await getSession(request);
+    if (!session?.userId) return { respuesta: NextResponse.json({ error: "No autorizado" }, { status: 401 }) };
+    const usuario = await prisma.user.findUnique({
+        where: { id: session.userId },
+        select: { id: true, correo: true, rol: true, estadoCuenta: true, estudiante: { select: { id: true } } },
+    });
+    if (!usuario || usuario.rol !== "ESTUDIANTE" || !cuentaUtilizable(usuario.estadoCuenta) || !usuario.estudiante) {
+        return { respuesta: NextResponse.json({ error: NO_AUTORIZADO }, { status: 403 }) };
+    }
+    return { usuarioId: usuario.id, correo: usuario.correo, estudianteId: usuario.estudiante.id };
+}
+
+/**
+ * GET /api/v1/perfil — los datos académicos del estudiante (matrícula, periodo, carrera y universidad) y los de su
+ * perfil. El CV no viaja: `tieneCV` dice si hay uno y se descarga con `GET /api/v1/cv`.
+ */
+export async function GET(request: Request): Promise<NextResponse> {
+    try {
+        const sesion = await estudianteDeLaSesion(request);
+        if ("respuesta" in sesion) return sesion.respuesta;
+
+        const est = await prisma.estudiante.findUnique({
+            where: { id: sesion.estudianteId },
             select: {
-                id: true,
-                correo: true,
-                rol: true,
-                activo: true,
-                verifiedAt: true,
-                deletedAt: true,
-                estudiante: {
-                    select: {
-                        id: true,
-                        nombre: true,
-                        apellidoPaterno: true,
-                        apellidoMaterno: true,
-                        matricula: true,
-                        foto_perfil_url: true,
-                        estado: true,
-                        municipio: true,
-                        estatus_academico: true,
-                        periodo_academico: true,
-                        bio: true,
-                        habilidades: true,
-                        idiomas: true,
-                        cv_url: true,
-                        reubicacion: true,
-                        tipos_contrato: true,
-                        perfil_completado_at: true,
-                        carrera: {
-                            select: {
-                                id: true,
-                                nombre: true,
-                            },
-                        },
-                        universidad: {
-                            select: {
-                                id: true,
-                                nombre: true,
-                                siglas: true,
-                                tipo_periodo: true,
-                            },
-                        },
-                    },
-                },
+                ...SELECT_DATOS_ACADEMICOS,
+                estado: true, municipio: true, bio: true, habilidades: true, idiomas: true, reubicacion: true,
+                tipos_contrato: true, perfil_completado_at: true, cvArchivoId: true,
             },
         });
-
-        if (!usuario || !usuario.activo || usuario.deletedAt || usuario.rol !== "ESTUDIANTE" || !usuario.estudiante) {
-            return NextResponse.json({ error: "No autorizado o perfil no encontrado" }, { status: 403 });
-        }
-
-        const est = usuario.estudiante;
-        const nombreCompleto = `${est.nombre} ${est.apellidoPaterno}${
-            est.apellidoMaterno ? ` ${est.apellidoMaterno}` : ""
-        }`.trim();
-
-        const tipoPeriodoTexto = est.universidad?.tipo_periodo
-            ? est.universidad.tipo_periodo.toLowerCase()
-            : "cuatrimestre";
-
-        const periodoTexto = est.periodo_academico
-            ? `${est.periodo_academico}° ${tipoPeriodoTexto}`
-            : "No asignado";
+        if (!est) return NextResponse.json({ error: NO_AUTORIZADO }, { status: 403 });
 
         return NextResponse.json({
             success: true,
             data: {
-                id: est.id,
-                usuarioId: usuario.id,
-                correo: usuario.correo,
-                nombre: est.nombre,
-                apellidoPaterno: est.apellidoPaterno,
-                apellidoMaterno: est.apellidoMaterno,
-                nombreCompleto,
-                matricula: est.matricula,
-                foto_perfil_url: est.foto_perfil_url,
-                estatus_academico: est.estatus_academico,
-                periodo_academico: est.periodo_academico,
-                periodo_academico_texto: periodoTexto,
-                carrera: est.carrera
-                    ? {
-                          id: est.carrera.id,
-                          nombre: est.carrera.nombre,
-                      }
-                    : null,
-                universidad: est.universidad
-                    ? {
-                          id: est.universidad.id,
-                          nombre: est.universidad.nombre,
-                          siglas: est.universidad.siglas,
-                          tipo_periodo: est.universidad.tipo_periodo,
-                      }
-                    : null,
+                ...datosAcademicos(est, { incluirFoto: true }),
+                usuarioId: sesion.usuarioId,
+                correo: sesion.correo,
                 estado: est.estado,
                 municipio: est.municipio,
                 bio: est.bio,
                 habilidades: est.habilidades,
                 idiomas: est.idiomas,
-                cv_url: est.cv_url,
                 reubicacion: est.reubicacion,
                 tipos_contrato: est.tipos_contrato,
                 perfil_completado_at: est.perfil_completado_at,
+                tieneCV: est.cvArchivoId !== null,
             },
         });
     } catch (error) {
-        console.error("Error en GET /api/v1/perfil:", error);
+        console.error("Error en GET /api/v1/perfil:", error instanceof Error ? error.message : error);
         return NextResponse.json({ error: "Error interno del servidor" }, { status: 500 });
     }
 }
 
-const updatePerfilSchema = z.object({
-    bio: z.string().max(1000, "La biografía no puede exceder 1000 caracteres").optional(),
-    habilidades: z.array(z.string()).optional(),
-    idiomas: z.array(z.string()).optional(),
-    municipio: z.string().max(100).optional(),
-    estado: z.string().max(100).optional(),
-});
+// Las mismas reglas que el perfil en la web (pasos 1 y 2): biografía de hasta 500 caracteres, estado y municipio del
+// catálogo y juntos, al menos una habilidad y sin repetir, e idiomas con el formato «Inglés - B2» del catálogo.
+const CAMPOS = ["bio", "habilidades", "idiomas", "estado", "municipio"] as const;
+const MAX_BIO = 500;
+
+const NIVELES = catalogoIdiomas.niveles.map((nivel) => nivel.split(" - ")[0]);
+
+type Cambios = { bio?: string; habilidades?: string[]; idiomas?: string[]; estado?: string; municipio?: string };
+
+function esListaDeTexto(valor: unknown): valor is string[] {
+    return Array.isArray(valor) && valor.every((e) => typeof e === "string");
+}
+
+/** Revisa el cuerpo y devuelve los cambios, o el primer problema dicho para el estudiante. */
+function validarCambiosPerfil(cuerpo: unknown): { ok: true; cambios: Cambios } | { ok: false; error: string } {
+    if (!cuerpo || typeof cuerpo !== "object" || Array.isArray(cuerpo)) return { ok: false, error: "Datos inválidos." };
+    const datos = cuerpo as Record<string, unknown>;
+    const ajenos = Object.keys(datos).filter((campo) => !(CAMPOS as readonly string[]).includes(campo));
+    if (ajenos.length) return { ok: false, error: `Esto no se puede cambiar desde la app: ${ajenos.join(", ")}.` };
+    const cambios: Cambios = {};
+
+    if (datos.bio !== undefined) {
+        if (typeof datos.bio !== "string") return { ok: false, error: "La biografía debe ser texto." };
+        const bio = datos.bio.trim();
+        if (bio.length > MAX_BIO) return { ok: false, error: `La biografía puede tener hasta ${MAX_BIO} caracteres.` };
+        cambios.bio = bio;
+    }
+
+    if (datos.habilidades !== undefined) {
+        if (!esListaDeTexto(datos.habilidades)) return { ok: false, error: "Las habilidades deben ser una lista de textos." };
+        // Igual que el paso 2 del perfil en la web (DEC-089): normalizadas y sin repetidas; aquí se cuentan todas para
+        // avisar si pasan del límite en lugar de cortarlas
+        const habilidades = normalizarListaHabilidades(datos.habilidades, Number.MAX_SAFE_INTEGER);
+        // DEC-039: sin habilidades no se puede postular, así que la app no las deja vacías
+        if (habilidades.length === 0) return { ok: false, error: "Ingresa al menos una habilidad." };
+        if (habilidades.length > MAX_HABILIDADES) return { ok: false, error: `Puedes guardar hasta ${MAX_HABILIDADES} habilidades.` };
+        cambios.habilidades = habilidades;
+    }
+
+    if (datos.idiomas !== undefined) {
+        if (!esListaDeTexto(datos.idiomas)) return { ok: false, error: "Los idiomas deben ser una lista de textos." };
+        const idiomas: string[] = [];
+        const vistos = new Set<string>();
+        for (const crudo of datos.idiomas) {
+            const [idioma, nivel, ...resto] = crudo.trim().split(" - ");
+            if (resto.length || !catalogoIdiomas.lista.includes(idioma) || !NIVELES.includes(nivel)) {
+                return { ok: false, error: `Idioma no válido: «${crudo}». Usa el formato «Inglés - B2».` };
+            }
+            if (vistos.has(idioma)) return { ok: false, error: `Ya agregaste ${idioma}.` };
+            vistos.add(idioma);
+            idiomas.push(`${idioma} - ${nivel}`);
+        }
+        cambios.idiomas = idiomas;
+    }
+
+    if (datos.estado !== undefined || datos.municipio !== undefined) {
+        const { estado, municipio } = datos;
+        if (typeof estado !== "string" || typeof municipio !== "string") {
+            return { ok: false, error: "El estado y el municipio se cambian juntos." };
+        }
+        if (!listaEstados.includes(estado)) return { ok: false, error: "Estado no válido." };
+        if (!getMunicipios(estado).includes(municipio)) return { ok: false, error: "El municipio no es de ese estado." };
+        cambios.estado = estado;
+        cambios.municipio = municipio;
+    }
+
+    return { ok: true, cambios };
+}
 
 /**
- * PATCH /api/v1/perfil — Actualizar campos del perfil del estudiante (móvil).
- * Requiere: Authorization: Bearer <token>, rol ESTUDIANTE.
+ * PATCH /api/v1/perfil — actualiza la biografía, las habilidades, los idiomas y la ubicación, con las reglas de la web.
+ * Después revisa si el perfil quedó completo, como la web.
  */
-export async function PATCH(request: Request) {
+export async function PATCH(request: Request): Promise<NextResponse> {
     try {
-        const session = await getSession(request);
-        if (!session?.userId) {
-            return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-        }
+        const sesion = await estudianteDeLaSesion(request);
+        if ("respuesta" in sesion) return sesion.respuesta;
 
-        const usuario = await prisma.user.findUnique({
-            where: { id: session.userId },
-            select: {
-                id: true,
-                rol: true,
-                activo: true,
-                deletedAt: true,
-                estudiante: { select: { id: true } },
-            },
+        const validacion = validarCambiosPerfil(await request.json().catch(() => null));
+        if (!validacion.ok) return NextResponse.json({ error: validacion.error }, { status: 400 });
+
+        const actualizado = await prisma.estudiante.update({
+            where: { id: sesion.estudianteId },
+            data: validacion.cambios,
+            select: { id: true, bio: true, habilidades: true, idiomas: true, municipio: true, estado: true },
         });
+        await marcarPerfilCompletoSiAplica(sesion.estudianteId);
 
-        if (!usuario || !usuario.activo || usuario.deletedAt || usuario.rol !== "ESTUDIANTE" || !usuario.estudiante) {
-            return NextResponse.json({ error: "No autorizado" }, { status: 403 });
-        }
-
-        const body = await request.json().catch(() => null);
-        const parsed = updatePerfilSchema.safeParse(body);
-        if (!parsed.success) {
-            return NextResponse.json(
-                { error: parsed.error.issues[0]?.message ?? "Datos inválidos" },
-                { status: 400 }
-            );
-        }
-
-        const updated = await prisma.estudiante.update({
-            where: { id: usuario.estudiante.id },
-            data: {
-                ...(parsed.data.bio !== undefined && { bio: parsed.data.bio }),
-                ...(parsed.data.habilidades !== undefined && { habilidades: parsed.data.habilidades }),
-                ...(parsed.data.idiomas !== undefined && { idiomas: parsed.data.idiomas }),
-                ...(parsed.data.municipio !== undefined && { municipio: parsed.data.municipio }),
-                ...(parsed.data.estado !== undefined && { estado: parsed.data.estado }),
-            },
-            select: {
-                id: true,
-                bio: true,
-                habilidades: true,
-                idiomas: true,
-                municipio: true,
-                estado: true,
-            },
-        });
-
-        return NextResponse.json({
-            success: true,
-            data: updated,
-        });
+        return NextResponse.json({ success: true, data: actualizado });
     } catch (error) {
-        console.error("Error en PATCH /api/v1/perfil:", error);
+        console.error("Error en PATCH /api/v1/perfil:", error instanceof Error ? error.message : error);
         return NextResponse.json({ error: "Error interno del servidor" }, { status: 500 });
     }
 }

@@ -103,3 +103,23 @@ export function calcularProgresoEmpresa(empresa: EmpresaParaProgreso): Resultado
 
     return { progreso, faltantes, faltantesAlerta };
 }
+
+/**
+ * RN-EMP-03 (DEC-028): para aprobar se exige lo mismo que para enviar (datos de verificación y perfil público), y
+ * además la CSF validada. Devuelve lo que falta, sin porcentajes; vacío si se puede aprobar.
+ */
+export function faltantesParaAprobar(empresa: Omit<EmpresaParaProgreso, "constanciaFiscalLista" | "estatus_verificacion">, csfValidada: boolean): string[] {
+    // Sin el estado: el bono de «aprobada» no aplica a quien se está revisando
+    const { faltantesAlerta } = calcularProgresoEmpresa({ ...empresa, constanciaFiscalLista: true, estatus_verificacion: undefined });
+    return csfValidada ? faltantesAlerta : [...faltantesAlerta, "Constancia fiscal validada"];
+}
+
+/**
+ * El «!» de la lista y la ficha del admin (PM, 2026-11-29; reemplaza la columna «Salud»): lo que le falta a la empresa
+ * de lo que se exige para enviar su solicitud y para aprobarla, con la misma función, así que nunca contradice al
+ * sistema. No cuenta la constancia, que tiene su propia revisión, ni da por hechos los datos de una aprobada: en una
+ * aprobada no debería faltar nada y, si falta, es un dato raro que conviene revisar.
+ */
+export function faltantesDelExpediente(empresa: Omit<EmpresaParaProgreso, "constanciaFiscalLista" | "estatus_verificacion">): string[] {
+    return faltantesParaAprobar(empresa, true);
+}

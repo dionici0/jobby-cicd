@@ -39,9 +39,11 @@ interface SidebarProps {
         buscando: string | null;
     };
     onClose?: () => void;
+    /** Interruptores del chat y la comunidad (RN-GEN-01): apagados, «Mensajes» y «Comunidad» no aparecen. */
+    funciones?: { chat: boolean; comunidad: boolean };
 }
 
-export default function Sidebar({ perfil, onClose }: SidebarProps) {
+export default function Sidebar({ perfil, onClose, funciones = { chat: false, comunidad: false } }: SidebarProps) {
     const pathname = usePathname();
     const [modalSalir, setModalSalir] = useState(false);
     const [detallesExpandidos, setDetallesExpandidos] = useState(false);
@@ -265,7 +267,7 @@ export default function Sidebar({ perfil, onClose }: SidebarProps) {
                         <span>Mis Postulaciones</span>
                     </Link>
 
-                    <Link
+                    {funciones.comunidad && <Link
                         href="/comunidad"
                         className={navItemClasses(
                             pathname === "/comunidad" || (pathname?.startsWith("/comunidad/") ?? false)
@@ -277,10 +279,10 @@ export default function Sidebar({ perfil, onClose }: SidebarProps) {
                             )}
                         />
                         <span>Comunidad</span>
-                    </Link>
+                    </Link>}
 
                     {/* Mensajes: Abre el dock flotante estilo LinkedIn y da opción de bandeja */}
-                    <button
+                    {funciones.chat && <button
                         type="button"
                         onClick={abrirMensajeriaFlotante}
                         className={cn(
@@ -304,7 +306,7 @@ export default function Sidebar({ perfil, onClose }: SidebarProps) {
                         <span className="text-[10px] text-primary bg-primary/10 border border-primary/30 px-1.5 py-0.2 rounded-md font-bold group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
                             Chat
                         </span>
-                    </button>
+                    </button>}
 
                     <Link
                         href="/perfil"

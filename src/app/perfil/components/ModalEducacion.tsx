@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { X, GraduationCap } from "lucide-react";
 import { agregarEducacion, editarEducacion } from "@/actions/perfil";
 import { JobyButton } from "@/components/joby";
+import { anioEnChetumal } from "@/lib/fechasChetumal";
 
 type EducacionExtra = {
     id: number;
@@ -31,7 +32,7 @@ export default function ModalEducacion({
         educacionInicial?.año?.toString() || ""
     );
 
-    const currentYear = new Date().getFullYear();
+    const currentYear = anioEnChetumal();
     const añosOptions = Array.from({ length: 41 }, (_, i) => currentYear - i);
 
     const handleSubmit = (e: React.FormEvent) => {

@@ -10,13 +10,14 @@ import {
     MapPin, 
     Building2,
     Calendar,
-    QrCode,
-    Users
+    QrCode
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useScrollLock } from "@/hooks/useScrollLock";
 import { urlCortaVacante } from "@/lib/vacanteUrls";
 import CompartirVacanteModal from "@/components/CompartirVacanteModal";
+import { formatearInstante } from "@/lib/fechasChetumal";
+import { etiquetaContrato, etiquetaModalidad } from "@/lib/etiquetasVacante";
 
 
 interface ModalDetalleVacanteProps {
@@ -74,7 +75,7 @@ export default function ModalDetalleVacante({ vacante, onClose }: ModalDetalleVa
                             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
                                 <Briefcase className="w-3.5 h-3.5" /> Modalidad
                             </p>
-                            <p className="font-bold text-slate-700 capitalize text-sm">{vacante.modalidad?.toLowerCase()}</p>
+                            <p className="font-bold text-slate-700 text-sm">{etiquetaModalidad(vacante.modalidad)}</p>
                         </div>
                         <div className="space-y-1">
                             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
@@ -86,7 +87,7 @@ export default function ModalDetalleVacante({ vacante, onClose }: ModalDetalleVa
                             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
                                 <FileText className="w-3.5 h-3.5" /> Contrato
                             </p>
-                            <p className="font-bold text-slate-700 text-sm">{vacante.tipo_contrato?.replace('_', ' ')}</p>
+                            <p className="font-bold text-slate-700 text-sm">{etiquetaContrato(vacante.tipo_contrato)}</p>
                         </div>
                         <div className="space-y-1">
                             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
@@ -96,14 +97,6 @@ export default function ModalDetalleVacante({ vacante, onClose }: ModalDetalleVa
                                 {vacante.sueldo_min ? (
                                     `$${vacante.sueldo_min.toLocaleString()} ${vacante.sueldo_max ? `- $${vacante.sueldo_max.toLocaleString()}` : ""} MXN`
                                 ) : "No especificado"}
-                            </p>
-                        </div>
-                        <div className="space-y-1">
-                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                                <Users className="w-3.5 h-3.5" /> Plazas / Cupos
-                            </p>
-                            <p className="font-bold text-teal-800 text-sm">
-                                {vacante.numPosiciones ? `${vacante.numPosiciones} ${vacante.numPosiciones === 1 ? 'plaza disponible' : 'plazas disponibles'}` : "1 plaza disponible"}
                             </p>
                         </div>
                         <div className="space-y-1 col-span-2">
@@ -150,7 +143,7 @@ export default function ModalDetalleVacante({ vacante, onClose }: ModalDetalleVa
                         <div>
                             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Fecha de Publicación</p>
                             <p className="text-sm font-bold text-slate-700">
-                                {new Date(vacante.createdAt).toLocaleDateString()}
+                                {formatearInstante(vacante.createdAt, "numerica")}
                             </p>
                         </div>
                     </div>

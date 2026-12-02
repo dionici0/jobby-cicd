@@ -2,13 +2,15 @@
 
 import { prisma } from "@/lib/prisma";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
-import { obtenerOCrearPerfilComunidad } from "@/actions/comunidad/helpers";
+import { AVISO_SIN_PRESENCIA_SOCIAL, obtenerOCrearPerfilComunidad, puedePublicarEnComunidad } from "@/actions/comunidad/helpers";
 import { revalidatePath } from "next/cache";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
 
 export async function crearPublicacionEstudianteAction(input: {
     contenido: string;
     audiencia?: "COMUNIDAD_JOBY" | "PUBLICA";
 }) {
+    if (!estaEncendido("comunidad")) return { success: false, error: MENSAJE_FUNCION_APAGADA };
     const usuario = await getUsuarioAutenticado();
     if (!usuario || !usuario.estudiante) {
         return { success: false, error: "Solo los estudiantes registrados pueden realizar publicaciones estudiantiles." };
@@ -19,11 +21,8 @@ export async function crearPublicacionEstudianteAction(input: {
         return { success: false, error: "No se identificó su perfil de estudiante." };
     }
 
-    if (!perfilInfo.perfil.presenciaSocialActiva) {
-        return {
-            success: false,
-            error: "Debes activar tu presencia social en Configuración para poder compartir publicaciones en el muro."
-        };
+    if (!puedePublicarEnComunidad(perfilInfo)) {
+        return { success: false, error: AVISO_SIN_PRESENCIA_SOCIAL };
     }
 
     const contenidoLimpio = (input.contenido || "").trim();

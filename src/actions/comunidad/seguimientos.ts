@@ -4,8 +4,13 @@ import { logger } from "@/lib/logger";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { existeBloqueoBilateral, obtenerOCrearPerfilComunidad } from "./helpers";
-import { checkRateLimit } from "@/lib/rateLimit";
+import {
+    existeBloqueoBilateral, obtenerOCrearPerfilComunidad, perfilVisiblePara,
+} from "./helpers";
+import { revisarLimiteFrecuencia } from "@/lib/comunidad/limiteFrecuencia";
+import { AVISO_CUENTA_NO_DISPONIBLE, perfilVisible, SELECT_VISIBILIDAD_PERFIL } from "@/lib/cuentas/visibilidad";
+import { estaEncendido, MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
+import { encodeId } from "@/lib/hash";
 
 /**
  * Establece el estado de seguimiento deseado hacia un perfil objetivo (idempotente).
@@ -15,13 +20,14 @@ export async function establecerSeguimientoAction(input: {
     destinoPerfilId: number;
     seguir: boolean;
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {
             return { error: "No autorizado. Sesión inválida." };
         }
 
-        const rate = checkRateLimit(usuario.id, "seguimiento");
+        const rate = await revisarLimiteFrecuencia(usuario.id, "seguimiento");
         if (!rate.permitido) {
             return { error: `Demasiadas acciones de seguimiento. Intenta en ${rate.reintentarEnSegundos}s.` };
         }
@@ -41,16 +47,17 @@ export async function establecerSeguimientoAction(input: {
         // Verificar existencia del perfil objetivo
         const perfilDestino = await prisma.perfilComunidad.findUnique({
             where: { id: destinoPerfilId },
-            include: { empresa: true, estudiante: true }
+            select: { empresaId: true, ...SELECT_VISIBILIDAD_PERFIL }
         });
 
         if (!perfilDestino) {
             return { error: "El perfil que intentas seguir no existe." };
         }
 
-        // Si es una empresa, debe estar aprobada
-        if (perfilDestino.empresa && perfilDestino.empresa.estatus_verificacion !== "APROBADA") {
-            return { error: "Esta empresa no está disponible para seguimiento." };
+        // RN-GEN-05: solo se sigue a una cuenta activa y, si es empresa, aprobada. Dejar de seguir siempre se
+        // puede, para no quedar atado a una cuenta que ya no se muestra.
+        if (seguir && !perfilVisible(perfilDestino)) {
+            return { error: AVISO_CUENTA_NO_DISPONIBLE };
         }
 
         // Verificar bloqueo bilateral
@@ -82,13 +89,14 @@ export async function establecerSeguimientoAction(input: {
             });
         }
 
+        // RN-GEN-05: solo cuentan los seguidores que se muestran (y quien mira).
         const conteoSeguidores = await prisma.seguimiento.count({
-            where: { seguidoPerfilId: destinoPerfilId }
+            where: { seguidoPerfilId: destinoPerfilId, seguidor: perfilVisiblePara(miPerfilId) }
         });
 
         revalidatePath("/comunidad");
         if (perfilDestino.empresaId) {
-            revalidatePath(`/perfil-publico-empresa/${perfilDestino.empresaId}`);
+            revalidatePath(`/perfil-publico-empresa/${encodeId(perfilDestino.empresaId)}`);
         }
 
         return {
@@ -110,6 +118,7 @@ export async function establecerBloqueoAction(input: {
     destinoPerfilId: number;
     bloquear: boolean;
 }) {
+    if (!estaEncendido("comunidad")) return { error: MENSAJE_FUNCION_APAGADA };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {
@@ -181,6 +190,7 @@ export async function establecerBloqueoAction(input: {
  * Consulta el estado de relación entre el usuario activo y un perfil objetivo.
  */
 export async function obtenerEstadoRelacionAction(destinoPerfilId: number) {
+    if (!estaEncendido("comunidad")) return { siguiendo: false, bloqueadoPorMi: false, meTieneBloqueado: false, esMismoPerfil: false };
     try {
         const usuario = await getUsuarioAutenticado();
         if (!usuario) {

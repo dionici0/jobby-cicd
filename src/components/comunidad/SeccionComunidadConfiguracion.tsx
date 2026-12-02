@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Users, Globe, Shield, Save, Loader2, Sparkles } from "lucide-react";
+import { Users, Shield, Save, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { actualizarConfiguracionComunidadAction } from "@/actions/comunidad/perfil";
 
@@ -9,7 +9,6 @@ interface SeccionComunidadConfiguracionProps {
     perfilInicial: {
         presenciaSocialActiva: boolean;
         permitirPropuestas: boolean;
-        mostrarEnInternet: boolean;
         biografiaCorta: string | null;
     };
 }
@@ -17,7 +16,6 @@ interface SeccionComunidadConfiguracionProps {
 export default function SeccionComunidadConfiguracion({ perfilInicial }: SeccionComunidadConfiguracionProps) {
     const [presenciaSocialActiva, setPresenciaSocialActiva] = useState(perfilInicial.presenciaSocialActiva);
     const [permitirPropuestas, setPermitirPropuestas] = useState(perfilInicial.permitirPropuestas);
-    const [mostrarEnInternet, setMostrarEnInternet] = useState(perfilInicial.mostrarEnInternet);
     const [biografiaCorta, setBiografiaCorta] = useState(perfilInicial.biografiaCorta || "");
     const [guardando, setGuardando] = useState(false);
 
@@ -28,7 +26,6 @@ export default function SeccionComunidadConfiguracion({ perfilInicial }: Seccion
         const res = await actualizarConfiguracionComunidadAction({
             presenciaSocialActiva,
             permitirPropuestas,
-            mostrarEnInternet,
             biografiaCorta: biografiaCorta.trim() || null,
         });
 
@@ -67,7 +64,7 @@ export default function SeccionComunidadConfiguracion({ perfilInicial }: Seccion
                             </span>
                         </div>
                         <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed max-w-xl">
-                            Si está desactivada, puedes seguir buscando vacantes y postularte normalmente con tus snapshots protegidos, pero tu perfil no aparecerá en el directorio comunitario ni en recomendaciones.
+                            Si está desactivada, puedes seguir buscando vacantes y postularte normalmente con tus snapshots protegidos, pero no podrás publicar ni comentar en la comunidad y tu perfil no aparecerá en el directorio comunitario ni en recomendaciones.
                         </p>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
@@ -75,30 +72,6 @@ export default function SeccionComunidadConfiguracion({ perfilInicial }: Seccion
                             type="checkbox"
                             checked={presenciaSocialActiva}
                             onChange={(e) => setPresenciaSocialActiva(e.target.checked)}
-                            className="sr-only peer"
-                        />
-                        <div className="w-11 h-6 bg-stone-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-stone-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-teal-600"></div>
-                    </label>
-                </div>
-
-                {/* Switch: Mostrar en Internet */}
-                <div className="flex items-start justify-between gap-4 p-4 rounded-2xl bg-stone-50 dark:bg-stone-800/40 border border-stone-200/60 dark:border-stone-700/60">
-                    <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                            <Globe className="w-4 h-4 text-teal-600" />
-                            <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
-                                Visibilidad Pública en Internet
-                            </span>
-                        </div>
-                        <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed max-w-xl">
-                            Permite generar una vista previa pública de tu perfil profesional para compartir con empleadores externos. Tus datos de contacto, matrícula y CV nunca se exponen públicamente.
-                        </p>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
-                        <input
-                            type="checkbox"
-                            checked={mostrarEnInternet}
-                            onChange={(e) => setMostrarEnInternet(e.target.checked)}
                             className="sr-only peer"
                         />
                         <div className="w-11 h-6 bg-stone-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-stone-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-teal-600"></div>

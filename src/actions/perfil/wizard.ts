@@ -3,16 +3,22 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 import { DisponibilidadReubicacion, TipoContrato } from "@prisma/client";
 import { sincronizarHitoPerfilEstudiante } from "./_shared";
+import { validarTelefono } from "@/lib/telefonoContacto";
+import { normalizarListaHabilidades } from "@/lib/habilidades";
 
 export async function guardarPaso1(data: {
     estado: string;
     municipio: string;
     reubicacion: DisponibilidadReubicacion;
     tipos_contrato: TipoContrato[];
-    bio: string
+    bio: string;
+    /** RN-POS-15 (DEC-037): opcional; vacío lo borra. */
+    telefono?: string;
 }) {
     const session = await getSession();
     if (!session) return { error: "No autorizado" };
+    const telefono = validarTelefono(data.telefono);
+    if (!telefono.ok) return { error: telefono.mensaje };
 
     try {
         await prisma.estudiante.update({
@@ -23,6 +29,8 @@ export async function guardarPaso1(data: {
                 reubicacion: data.reubicacion,
                 tipos_contrato: data.tipos_contrato,
                 bio: data.bio,
+                // Si no llega, se conserva el que había
+                ...(data.telefono !== undefined ? { telefono: telefono.telefono } : {}),
             }
         });
         await sincronizarHitoPerfilEstudiante(session.userId);
@@ -35,13 +43,17 @@ export async function guardarPaso1(data: {
 export async function guardarPaso2(data: { habilidades: string[]; idiomas: string[] }) {
     const session = await getSession();
     if (!session) return { error: "No autorizado" };
+    // DEC-089 (HZ-123): la forma del catálogo si corresponde; si no, como se escribió. Sin repetidas y hasta 15
+    const recibidas = Array.isArray(data?.habilidades) ? data.habilidades.filter((h): h is string => typeof h === "string") : [];
+    const habilidades = normalizarListaHabilidades(recibidas);
+    // DEC-039: sin habilidades no se puede postular
+    if (habilidades.length === 0) return { error: "Ingresa al menos una habilidad." };
 
     try {
         await prisma.estudiante.update({
             where: { usuarioId: session.userId },
             data: {
-                // Sanitización final en el servidor por seguridad
-                habilidades: data.habilidades.map(h => h.trim().charAt(0).toUpperCase() + h.trim().slice(1).toLowerCase()),
+                habilidades,
                 idiomas: data.idiomas,
             }
         });

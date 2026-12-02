@@ -5,6 +5,7 @@ import { CategoriaPublicacionGrupo } from "@prisma/client";
 import { publicarEnGrupoCarreraAction, eliminarPublicacionGrupoAction } from "@/actions/comunidad/gruposCarrera";
 import { GraduationCap, MessageSquare, Send, BookOpen, HelpCircle, Calendar, FileText, Trash2, Shield, Users } from "lucide-react";
 import Link from "next/link";
+import { formatearInstante } from "@/lib/fechasChetumal";
 
 interface Props {
     grupo: {
@@ -293,12 +294,7 @@ export default function GrupoCarreraClient({
                                                         {pub.autorPerfil?.estudiante?.nombre} {pub.autorPerfil?.estudiante?.apellidoPaterno}
                                                     </h4>
                                                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                                                        {new Date(pub.createdAt).toLocaleDateString("es-MX", {
-                                                            day: "numeric",
-                                                            month: "short",
-                                                            hour: "2-digit",
-                                                            minute: "2-digit"
-                                                        })}
+                                                        {formatearInstante(pub.createdAt, "diaMesHora")}
                                                     </p>
                                                 </div>
                                             </div>

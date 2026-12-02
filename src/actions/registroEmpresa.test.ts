@@ -1,0 +1,236 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DatosRegistroEmpresa } from "@/lib/registro/esquemas";
+import { AVISO_RFC_PENDIENTE } from "@/lib/registro/registroPendiente";
+import { NO_SE_ENVIO_CODIGO } from "@/lib/registro/codigoVerificacion";
+
+const mocks = vi.hoisted(() => {
+    const tx = {
+        $queryRaw: vi.fn(),
+        user: { findUnique: vi.fn(), deleteMany: vi.fn() },
+        outboxEvento: { updateMany: vi.fn() },
+        // RN-ADM-07: al liberar el registro vencido se limpia la bitácora de ese estudiante
+        estudiante: { findUnique: vi.fn() },
+        bitacoraAdmin: { updateMany: vi.fn() },
+    };
+    return {
+        tx,
+        findUser: vi.fn(), updateUser: vi.fn(), updateManyUser: vi.fn(), createUser: vi.fn(), findEmpresa: vi.fn(),
+        transaction: vi.fn(),
+        sendEmail: vi.fn(), cookieSet: vi.fn(), cookieDelete: vi.fn(),
+        hash: vi.fn(), createSession: vi.fn(), credenciales: vi.fn(), establecerAcceso: vi.fn(), obtenerAcceso: vi.fn(),
+    };
+});
+
+vi.mock("@/lib/prisma", () => ({ prisma: {
+    user: { findUnique: mocks.findUser, update: mocks.updateUser, updateMany: mocks.updateManyUser, create: mocks.createUser },
+    empresa: { findUnique: mocks.findEmpresa },
+    $transaction: mocks.transaction,
+} }));
+vi.mock("@/lib/mail", () => ({ sendEmail: mocks.sendEmail }));
+vi.mock("@/lib/session", () => ({ createSession: mocks.createSession }));
+vi.mock("bcryptjs", () => ({ default: { genSalt: vi.fn(async () => "sal"), hash: mocks.hash, compare: vi.fn() } }));
+vi.mock("next/headers", () => ({ cookies: vi.fn(async () => ({ set: mocks.cookieSet, delete: mocks.cookieDelete })) }));
+vi.mock("@/lib/intentPostulacion", () => ({ leerIntencionPostular: vi.fn(async () => null), esRutaInternaPermitida: vi.fn(() => false) }));
+vi.mock("@/lib/auth/credenciales", () => ({ comprobarCredenciales: mocks.credenciales }));
+vi.mock("@/lib/auth/conexion", () => ({ ipDeLaPeticion: vi.fn(async () => "203.0.113.7") }));
+vi.mock("@/lib/registro/accesoPendiente", () => ({
+    establecerAccesoPendiente: mocks.establecerAcceso,
+    obtenerRegistroPendiente: mocks.obtenerAcceso,
+    borrarAccesoPendiente: vi.fn(),
+}));
+
+import { registrarEmpresa } from "./registroEmpresa";
+import { verificarOTPAction } from "./auth";
+
+const ahora = new Date("2026-11-03T12:00:00Z");
+const vigente = new Date("2026-11-03T12:10:00Z");
+const vencido = new Date("2026-11-03T11:50:00Z");
+const OTRA = "otra@empresa.com";
+
+function pendiente(cambios: Record<string, unknown> = {}) {
+    return {
+        id: 9, correo: OTRA, rol: "EMPRESA", verifiedAt: null, estadoCuenta: "PENDIENTE" as const, password_hash: "hash-de-la-otra",
+        otpCode: "111111", otpExpiresAt: vigente, ultimo_reenvio_at: new Date("2026-11-03T11:30:00Z"), intentos_reenvio: 0,
+        intentos_otp_fallidos: 0, ...cambios,
+    };
+}
+
+function datosEmpresa(cambios: Record<string, unknown> = {}) {
+    return {
+        correo: "negocio@gmail.com", password: "Segura123", confirmPassword: "Segura123", nombre_comercial: "Tacos Don Luis",
+        rfc: "", nombre: "luis", apellidoPaterno: "can", cargo_contacto: "dueño", aceptaTerminos: true,
+        aceptaNotificacionesEmpleo: true, ...cambios,
+    } as DatosRegistroEmpresa;
+}
+
+function codigosEnviadosA() {
+    return mocks.sendEmail.mock.calls.map(([correo]) => correo.to);
+}
+
+beforeEach(() => {
+    vi.resetAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(ahora);
+    mocks.transaction.mockImplementation(async (operacion: (cliente: typeof mocks.tx) => unknown) => operacion(mocks.tx));
+    mocks.tx.$queryRaw.mockResolvedValue([]);
+    mocks.tx.user.deleteMany.mockResolvedValue({ count: 1 });
+    mocks.findUser.mockResolvedValue(null);
+    mocks.findEmpresa.mockResolvedValue(null);
+    mocks.createUser.mockImplementation(async ({ data }: { data: { correo: string; rol: string } }) => ({ id: 60, correo: data.correo, rol: data.rol }));
+    mocks.updateManyUser.mockResolvedValue({ count: 1 });
+    // Por defecto, quien vuelve a registrarse escribe la contraseña de la dueña
+    mocks.credenciales.mockImplementation(async () => ({ ok: true, usuario: await mocks.findUser.mock.results.at(-1)?.value }));
+    mocks.updateUser.mockResolvedValue({});
+    mocks.sendEmail.mockResolvedValue({ success: true });
+    mocks.hash.mockImplementation(async (password: string) => `hash:${password}`);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe("registrarEmpresa", () => {
+    it("RN-CTA-02 RN-EMP-02 una empresa con negocio@gmail.com recibe su código y verifica su cuenta", async () => {
+        const resultado = await registrarEmpresa(datosEmpresa());
+        expect(resultado).toEqual({ success: true, redirect: "/verificar-correo" });
+        expect(codigosEnviadosA()).toEqual(["negocio@gmail.com"]);
+        const { data } = mocks.createUser.mock.calls[0][0];
+        // RN-NOT-01 (KAN-29): el código sale con la plantilla de todos los correos, en su recuadro
+        const correo = mocks.sendEmail.mock.calls[0][0];
+        expect(correo).toMatchObject({ title: "Verifica tu cuenta de empresa", codigo: data.otpCode, type: "SUCCESS" });
+        // DEC-079 (HZ-97): el botón del correo lleva a iniciar sesión como empresa, no a la pantalla del código
+        expect(correo.buttonUrl).toMatch(/\/login\?tipo=empresa&aviso=verificar$/);
+        expect(correo.buttonUrl).not.toContain("verificar-correo?email=");
+        expect(correo.nota).toContain("Si no fuiste tú, ignora este correo.");
+        expect(correo.nota).toContain("15 minutos");
+
+        expect(data).toMatchObject({ correo: "negocio@gmail.com", rol: "EMPRESA", password_hash: "hash:Segura123", intentos_otp_fallidos: 0 });
+        // El navegador que se registró queda con acceso a la pantalla del código
+        expect(mocks.establecerAcceso).toHaveBeenCalledWith(expect.objectContaining({ id: 60, correo: "negocio@gmail.com" }));
+        mocks.obtenerAcceso.mockResolvedValue({ id: 60, correo: data.correo, rol: "EMPRESA", verifiedAt: null, estadoCuenta: "PENDIENTE" as const, sesionVersion: 0, otpCode: data.otpCode, otpExpiresAt: data.otpExpiresAt });
+        mocks.updateUser.mockResolvedValue({ otpCode: data.otpCode, otpExpiresAt: data.otpExpiresAt, intentos_otp_fallidos: 1 });
+
+        expect(await verificarOTPAction(data.otpCode)).toEqual({ success: true, rol: "EMPRESA", redirect: null });
+        expect(mocks.updateManyUser).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 60 }), data: expect.objectContaining({ verifiedAt: ahora, estadoCuenta: "ACTIVA" as const }) }));
+        expect(mocks.createSession).toHaveBeenCalledWith(60, 0);
+    });
+
+    it("RN-CTA-07 guarda el correo de la empresa sin espacios y en minúsculas, y el RFC en mayúsculas", async () => {
+        await registrarEmpresa(datosEmpresa({ correo: "  RH@Acme.COM ", rfc: "aaa010101aaa" }));
+        const { data } = mocks.createUser.mock.calls[0][0];
+        expect(data.correo).toBe("rh@acme.com");
+        expect(data.empresa.create).toMatchObject({ rfc: "AAA010101AAA", nombre_comercial: "Tacos Don Luis", nombre: "Luis", cargo_contacto: "Dueño" });
+        expect(mocks.findUser).toHaveBeenCalledWith({ where: { correo: "rh@acme.com" } });
+        expect(mocks.establecerAcceso).toHaveBeenCalledWith(expect.objectContaining({ id: 60, correo: "rh@acme.com" }));
+    });
+
+    it("HZ-115 la empresa nace con la lista de fotos vacía, no en NULL", async () => {
+        await registrarEmpresa(datosEmpresa());
+        expect(mocks.createUser.mock.calls[0][0].data.empresa.create.fotos_empresa).toEqual([]);
+    });
+
+    it.each([
+        ["un correo sin @", { correo: "negocio.gmail.com" }, "Correo inválido"],
+        ["una contraseña corta", { password: "a" }, "La contraseña debe tener al menos 8 caracteres"],
+        ["un RFC inválido", { rfc: "RFC" }, "RFC inválido"],
+        ["sin nombre comercial", { nombre_comercial: " " }, "El nombre comercial es requerido"],
+        ["sin cargo", { cargo_contacto: undefined }, "El cargo es requerido"],
+        ["sin aceptar los términos", { aceptaTerminos: false }, "La empresa debe aceptar el Aviso de Privacidad"],
+    ])("RN-CTA-07 con %s no crea nada y dice qué falta", async (_caso, cambio, mensaje) => {
+        const resultado = await registrarEmpresa(datosEmpresa(cambio));
+        expect(resultado.success).toBe(false);
+        expect(resultado.error).toContain(mensaje);
+        expect(mocks.findUser).not.toHaveBeenCalled();
+        expect(mocks.createUser).not.toHaveBeenCalled();
+        expect(mocks.sendEmail).not.toHaveBeenCalled();
+    });
+
+    it("RN-CTA-06 registrarse otra vez con el correo de un pendiente no cambia su contraseña ni sus datos", async () => {
+        mocks.findUser.mockResolvedValue(pendiente());
+        const resultado = await registrarEmpresa(datosEmpresa({ correo: OTRA, nombre_comercial: "Intrusa" }));
+        expect(resultado).toEqual({ success: true, redirect: "/verificar-correo?status=already_sent" });
+        expect(mocks.credenciales).toHaveBeenCalledWith(OTRA, "Segura123", "203.0.113.7");
+        expect(mocks.updateUser).not.toHaveBeenCalled();
+        expect(mocks.createUser).not.toHaveBeenCalled();
+        expect(mocks.hash).not.toHaveBeenCalled();
+        expect(codigosEnviadosA()).toEqual([]);
+    });
+
+    it("RN-CTA-06 HZ-93 con otra contraseña, dice que el correo ya está registrado sin reenviar ni dar acceso", async () => {
+        mocks.findUser.mockResolvedValue(pendiente({ otpExpiresAt: vencido }));
+        mocks.credenciales.mockResolvedValue({ ok: false, motivo: "credenciales", error: "Credenciales incorrectas." });
+        expect(await registrarEmpresa(datosEmpresa({ correo: OTRA }))).toEqual({ success: false, error: "Este correo ya está registrado en Joby." });
+        expect(mocks.updateManyUser).not.toHaveBeenCalled();
+        expect(codigosEnviadosA()).toEqual([]);
+        expect(mocks.establecerAcceso).not.toHaveBeenCalled();
+    });
+
+    it("RN-CTA-06 ignora correoAnterior: no borra el registro pendiente que indique", async () => {
+        const resultado = await registrarEmpresa(datosEmpresa({ correoAnterior: OTRA }));
+        expect(resultado.success).toBe(true);
+        expect(mocks.findUser).toHaveBeenCalledTimes(1);
+        expect(mocks.findUser).toHaveBeenCalledWith({ where: { correo: "negocio@gmail.com" } });
+        expect(mocks.transaction).not.toHaveBeenCalled();
+    });
+
+    it("RN-CTA-06 DEC-074 con el código vigente, el RFC de otro registro no continúa ni revela su correo", async () => {
+        mocks.findEmpresa.mockResolvedValue({ rfc: "AAA010101AAA", usuario: pendiente() });
+        const resultado = await registrarEmpresa(datosEmpresa({ rfc: "AAA010101AAA" }));
+        expect(resultado).toEqual({ success: false, error: AVISO_RFC_PENDIENTE });
+        expect(JSON.stringify(resultado)).not.toContain(OTRA);
+        expect(codigosEnviadosA()).toEqual([]);
+        expect(mocks.updateUser).not.toHaveBeenCalled();
+        expect(mocks.establecerAcceso).not.toHaveBeenCalled();
+        expect(mocks.tx.user.deleteMany).not.toHaveBeenCalled();
+        expect(mocks.createUser).not.toHaveBeenCalled();
+    });
+
+    it("RN-CTA-06 DEC-074 cuando vence su código, el RFC se libera y el registro nuevo continúa", async () => {
+        const anterior = pendiente({ otpExpiresAt: vencido });
+        mocks.findEmpresa.mockResolvedValue({ rfc: "AAA010101AAA", usuario: anterior });
+        mocks.tx.user.findUnique.mockResolvedValue(anterior);
+        const resultado = await registrarEmpresa(datosEmpresa({ rfc: "AAA010101AAA" }));
+        expect(resultado).toEqual({ success: true, redirect: "/verificar-correo" });
+        expect(mocks.tx.user.deleteMany).toHaveBeenCalledWith({ where: {
+            id: 9, estadoCuenta: "PENDIENTE" as const, otpExpiresAt: { equals: vencido, lt: ahora },
+        } });
+        expect(codigosEnviadosA()).toEqual(["negocio@gmail.com"]);
+    });
+
+    it("HZ-96 si el código no sale, deshace el registro, libera el correo y el RFC y lo dice", async () => {
+        mocks.sendEmail.mockResolvedValue({ success: false, error: "ZeptoMail respondió 500: caído" });
+        mocks.tx.user.findUnique.mockImplementation(async () => {
+            const { data } = mocks.createUser.mock.calls[0][0];
+            return { id: 60, estadoCuenta: "PENDIENTE", otpExpiresAt: data.otpExpiresAt, estudiante: null, empresa: { id: 4 } };
+        });
+
+        expect(await registrarEmpresa(datosEmpresa({ rfc: "AAA010101AAA" }))).toEqual({ success: false, error: NO_SE_ENVIO_CODIGO });
+
+        const { data } = mocks.createUser.mock.calls[0][0];
+        // Sin exigir que el código haya vencido: se acaba de crear
+        expect(mocks.tx.user.deleteMany).toHaveBeenCalledWith({ where: {
+            id: 60, estadoCuenta: "PENDIENTE" as const, otpExpiresAt: { equals: data.otpExpiresAt },
+        } });
+        expect(mocks.establecerAcceso).not.toHaveBeenCalled();
+    });
+
+    it("HZ-96 si la cuenta cambió mientras tanto, no la borra", async () => {
+        mocks.sendEmail.mockResolvedValue({ success: false, error: "caído" });
+        mocks.tx.user.findUnique.mockResolvedValue({ id: 60, estadoCuenta: "ACTIVA", otpExpiresAt: null, estudiante: null, empresa: null });
+
+        expect(await registrarEmpresa(datosEmpresa())).toEqual({ success: false, error: NO_SE_ENVIO_CODIGO });
+        expect(mocks.tx.user.deleteMany).not.toHaveBeenCalled();
+        // El código que nunca salió queda vencido y sin espera: el siguiente intento manda uno nuevo al momento
+        const { data } = mocks.createUser.mock.calls[0][0];
+        expect(mocks.updateManyUser).toHaveBeenCalledWith({
+            where: { id: 60, estadoCuenta: "PENDIENTE", otpExpiresAt: data.otpExpiresAt },
+            data: { otpExpiresAt: new Date(ahora.getTime() - 1000), ultimo_reenvio_at: null, intentos_reenvio: 0 },
+        });
+    });
+
+    it("rechaza el RFC de una empresa verificada", async () => {
+        mocks.findEmpresa.mockResolvedValue({ rfc: "AAA010101AAA", usuario: pendiente({ verifiedAt: ahora, estadoCuenta: "ACTIVA" as const }) });
+        expect(await registrarEmpresa(datosEmpresa({ rfc: "AAA010101AAA" }))).toEqual({
+            success: false, error: "Este RFC ya está registrado por otra empresa.",
+        });
+        expect(mocks.createUser).not.toHaveBeenCalled();
+    });
+});

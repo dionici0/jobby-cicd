@@ -2,6 +2,7 @@
 import { Clock, ShieldAlert, ChevronDown, ChevronUp } from "lucide-react"
 import { useState } from "react"
 import type { HistorialComunicacion } from "@prisma/client"
+import { formatearInstante } from "@/lib/fechasChetumal"
 
 type ComunicacionResumen = Pick<HistorialComunicacion, "id" | "asunto" | "mensaje" | "createdAt">;
 
@@ -25,7 +26,7 @@ export default function TimelineComunicaciones({ comunicaciones }: { comunicacio
                     </span>
                     <span className="text-xs text-gray-400 font-medium ml-auto flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        {new Date(ultimo.createdAt).toLocaleDateString("es-MX", { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        {formatearInstante(ultimo.createdAt, "diaMesHora")}
                     </span>
                 </div>
                 <h4 className="font-bold text-gray-900 text-sm mb-2">{ultimo.asunto}</h4>
@@ -52,7 +53,7 @@ export default function TimelineComunicaciones({ comunicaciones }: { comunicacio
                                         <div className="flex items-center justify-between mb-1">
                                             <span className="text-[10px] font-bold text-orange-600 uppercase">Intento de Revisión #{(historialesAntiguos || []).length - index}</span>
                                             <span className="text-xs text-gray-400 font-medium">
-                                                {new Date(com.createdAt).toLocaleDateString("es-MX", { day: 'numeric', month: 'short' })}
+                                                {formatearInstante(com.createdAt, "diaMes")}
                                             </span>
                                         </div>
                                         <h5 className="font-semibold text-gray-800 text-sm">{com.asunto}</h5>

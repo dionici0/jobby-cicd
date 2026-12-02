@@ -3,7 +3,7 @@
     "appName": "Joby Estudiantes",
     "webDir": ".next",
     "server": {
-        "url": "http://localhost:3000/m/comunidad",
+        "url": "http://localhost:3000/m/vacantes",
         "cleartext": true,
         "headers": {
             "X-Joby-Native": "1"

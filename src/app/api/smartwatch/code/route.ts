@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { estaEncendido, responderFuncionApagada } from "@/lib/interruptores";
 
 export async function GET() {
+  if (!estaEncendido("reloj")) return responderFuncionApagada();
+
   try {
     // Generar código de 6 dígitos
     const code = Math.floor(100000 + Math.random() * 900000).toString();

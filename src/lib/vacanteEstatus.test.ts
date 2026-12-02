@@ -1,42 +1,71 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { EstatusVacante } from "@prisma/client";
+import { EstadoCuenta, EstatusVacante } from "@prisma/client";
+import { EMPRESA_VISIBLE } from "@/lib/cuentas/visibilidad";
 import {
-  fechaLimiteVigente,
   esVisibleParaEstudiantes,
   esEditableCompleta,
+  filtroFechaLimiteVigente,
+  filtroVacanteVisibleParaEstudiantes,
   prioridadOrdenEstatus,
   etiquetaEstatusVacante,
   ordenarVacantesPorEstatus,
 } from "./vacanteEstatus";
 
 // Caracterización de la lógica de estatus/visibilidad de vacantes.
-// Reloj fijo a 2026-06-15 para las comparaciones de fecha límite.
+// Reloj fijo al 15 de junio de 2026 a las 12:00 de Chetumal; las fechas límite se guardan a las 00:00Z.
+const fecha = (dia: string) => new Date(`${dia}T00:00:00.000Z`);
 
 describe("vacanteEstatus", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
+    vi.setSystemTime(new Date("2026-06-15T17:00:00.000Z"));
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  describe("fechaLimiteVigente", () => {
-    it("es vigente cuando no hay fecha límite (null)", () => {
-      expect(fechaLimiteVigente(null)).toBe(true);
+  describe("RN-VAC-04 esVisibleParaEstudiantes en hora de Chetumal", () => {
+    const abierta = (fecha_limite: Date) => ({
+      estatus: EstatusVacante.ABIERTA,
+      fecha_limite,
+      empresa: { estatus_verificacion: "APROBADA" },
     });
 
-    it("es vigente para una fecha futura", () => {
-      expect(fechaLimiteVigente(new Date(2026, 5, 16))).toBe(true);
+    it.each([
+      ["00:00Z", new Date("2026-11-10T00:00:00.000Z")],
+      ["05:00Z", new Date("2026-11-10T05:00:00.000Z")],
+    ])("con la fecha guardada a las %s, se ve desde las 19:00 del día anterior hasta las 23:59", (_variante, limite) => {
+      vi.setSystemTime(new Date("2026-11-10T00:00:00.000Z")); // 9 nov, 19:00 en Chetumal
+      expect(esVisibleParaEstudiantes(abierta(limite))).toBe(true);
+      vi.setSystemTime(new Date("2026-11-11T04:59:00.000Z")); // 10 nov, 23:59
+      expect(esVisibleParaEstudiantes(abierta(limite))).toBe(true);
+      vi.setSystemTime(new Date("2026-11-11T05:00:00.000Z")); // 11 nov, 00:00
+      expect(esVisibleParaEstudiantes(abierta(limite))).toBe(false);
     });
 
-    it("es vigente para hoy mismo", () => {
-      expect(fechaLimiteVigente(new Date(2026, 5, 15))).toBe(true);
+    it("esEditableCompleta usa la misma regla", () => {
+      const pausada = { estatus: EstatusVacante.PAUSADA, fecha_limite: fecha("2026-11-10") };
+      expect(esEditableCompleta(pausada, new Date("2026-11-11T04:59:00.000Z"))).toBe(true);
+      expect(esEditableCompleta(pausada, new Date("2026-11-11T05:00:00.000Z"))).toBe(false);
+    });
+  });
+
+  describe("RN-VAC-04 filtroFechaLimiteVigente", () => {
+    it("acepta sin fecha límite o con fecha desde hoy en Chetumal (00:00Z de esa fecha)", () => {
+      expect(filtroFechaLimiteVigente(new Date("2026-11-11T04:59:00.000Z"))).toEqual({
+        OR: [{ fecha_limite: null }, { fecha_limite: { gte: fecha("2026-11-10") } }],
+      });
+      expect(filtroFechaLimiteVigente(new Date("2026-11-11T05:00:00.000Z"))).toEqual({
+        OR: [{ fecha_limite: null }, { fecha_limite: { gte: fecha("2026-11-11") } }],
+      });
     });
 
-    it("no es vigente para una fecha pasada", () => {
-      expect(fechaLimiteVigente(new Date(2026, 5, 14))).toBe(false);
+    it("a las 19:00 de Chetumal todavía cuenta el día de Chetumal, no el de UTC", () => {
+      vi.setSystemTime(new Date("2026-11-10T00:00:00.000Z")); // 9 nov, 19:00 en Chetumal
+      expect(filtroFechaLimiteVigente()).toEqual({
+        OR: [{ fecha_limite: null }, { fecha_limite: { gte: fecha("2026-11-09") } }],
+      });
     });
   });
 
@@ -45,7 +74,7 @@ describe("vacanteEstatus", () => {
       expect(
         esVisibleParaEstudiantes({
           estatus: EstatusVacante.ABIERTA,
-          fecha_limite: new Date(2026, 5, 20),
+          fecha_limite: fecha("2026-06-20"),
           empresa: { estatus_verificacion: "APROBADA" },
         }),
       ).toBe(true);
@@ -55,7 +84,7 @@ describe("vacanteEstatus", () => {
       expect(
         esVisibleParaEstudiantes({
           estatus: EstatusVacante.ABIERTA,
-          fecha_limite: new Date(2026, 5, 20),
+          fecha_limite: fecha("2026-06-20"),
           empresa: { estatus_verificacion: "PENDIENTE" },
         }),
       ).toBe(false);
@@ -65,7 +94,7 @@ describe("vacanteEstatus", () => {
       expect(
         esVisibleParaEstudiantes({
           estatus: EstatusVacante.PAUSADA,
-          fecha_limite: new Date(2026, 5, 20),
+          fecha_limite: fecha("2026-06-20"),
           empresa: { estatus_verificacion: "APROBADA" },
         }),
       ).toBe(false);
@@ -75,7 +104,7 @@ describe("vacanteEstatus", () => {
       expect(
         esVisibleParaEstudiantes({
           estatus: EstatusVacante.ABIERTA,
-          fecha_limite: new Date(2026, 5, 1),
+          fecha_limite: fecha("2026-06-01"),
           empresa: { estatus_verificacion: "APROBADA" },
         }),
       ).toBe(false);
@@ -91,34 +120,76 @@ describe("vacanteEstatus", () => {
     });
   });
 
+  describe("RN-GEN-05 vacantes de empresas que no se muestran", () => {
+    const abiertaDe = (estadoCuenta: EstadoCuenta) => ({
+      estatus: EstatusVacante.ABIERTA,
+      fecha_limite: fecha("2026-06-20"),
+      empresa: { estatus_verificacion: "APROBADA", usuario: { estadoCuenta } },
+    });
+
+    it.each([EstadoCuenta.DESACTIVADA, EstadoCuenta.BAJA_SOLICITADA, EstadoCuenta.PENDIENTE])(
+      "RN-GEN-05: no visible si la cuenta de la empresa está %s",
+      (estado) => {
+        expect(esVisibleParaEstudiantes(abiertaDe(estado))).toBe(false);
+      },
+    );
+
+    it("RN-GEN-05: visible si la empresa aprobada tiene la cuenta activa", () => {
+      expect(esVisibleParaEstudiantes(abiertaDe(EstadoCuenta.ACTIVA))).toBe(true);
+    });
+
+    it("RN-GEN-05: un usuario leído sin estadoCuenta no decide (compatibilidad con quien no lo lee)", () => {
+      expect(
+        esVisibleParaEstudiantes({
+          estatus: EstatusVacante.ABIERTA,
+          fecha_limite: null,
+          empresa: { estatus_verificacion: "APROBADA", usuario: { id: 1 } },
+        }),
+      ).toBe(true);
+    });
+
+    it("RN-GEN-05: filtroVacanteVisibleParaEstudiantes exige ABIERTA, vigente y empresa aprobada con cuenta activa", () => {
+      const ahora = new Date("2026-11-11T04:59:00.000Z");
+      expect(filtroVacanteVisibleParaEstudiantes(ahora)).toEqual({
+        estatus: EstatusVacante.ABIERTA,
+        empresa: EMPRESA_VISIBLE,
+        AND: [filtroFechaLimiteVigente(ahora)],
+      });
+      expect(EMPRESA_VISIBLE).toEqual({
+        usuario: { estadoCuenta: EstadoCuenta.ACTIVA },
+        estatus_verificacion: "APROBADA",
+      });
+    });
+  });
+
   describe("esEditableCompleta", () => {
     it("no editable si está VENCIDA", () => {
       expect(
-        esEditableCompleta({ estatus: EstatusVacante.VENCIDA, fecha_limite: new Date(2026, 5, 20) }),
+        esEditableCompleta({ estatus: EstatusVacante.VENCIDA, fecha_limite: fecha("2026-06-20") }),
       ).toBe(false);
     });
 
     it("no editable si está CERRADA", () => {
       expect(
-        esEditableCompleta({ estatus: EstatusVacante.CERRADA, fecha_limite: new Date(2026, 5, 20) }),
+        esEditableCompleta({ estatus: EstatusVacante.CERRADA, fecha_limite: fecha("2026-06-20") }),
       ).toBe(false);
     });
 
     it("editable si está ABIERTA y vigente", () => {
       expect(
-        esEditableCompleta({ estatus: EstatusVacante.ABIERTA, fecha_limite: new Date(2026, 5, 20) }),
+        esEditableCompleta({ estatus: EstatusVacante.ABIERTA, fecha_limite: fecha("2026-06-20") }),
       ).toBe(true);
     });
 
     it("editable si está PAUSADA y vigente", () => {
       expect(
-        esEditableCompleta({ estatus: EstatusVacante.PAUSADA, fecha_limite: new Date(2026, 5, 20) }),
+        esEditableCompleta({ estatus: EstatusVacante.PAUSADA, fecha_limite: fecha("2026-06-20") }),
       ).toBe(true);
     });
 
     it("no editable si está ABIERTA pero vencida", () => {
       expect(
-        esEditableCompleta({ estatus: EstatusVacante.ABIERTA, fecha_limite: new Date(2026, 5, 1) }),
+        esEditableCompleta({ estatus: EstatusVacante.ABIERTA, fecha_limite: fecha("2026-06-01") }),
       ).toBe(false);
     });
   });

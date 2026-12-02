@@ -13,12 +13,15 @@ import {
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { urlPerfilPublicoVacante } from "@/lib/vacanteUrls";
+import { filtroVacanteVisibleParaEstudiantes } from "@/lib/vacanteEstatus";
 import { calcularProgresoEstudiante } from "@/lib/perfilEstudiante";
 import { obtenerEstudianteYSincronizarHito } from "@/lib/syncPerfilEstudiante";
 import BienvenidaPerfilCompleto from "./BienvenidaPerfilCompleto";
 import FiltrosVacantes from "./FiltrosVacantes";
 import { obtenerRecomendacionesExplicablesAction } from "@/actions/vacantes/recomendaciones";
 import RecomendacionesExplicablesWidget from "@/components/vacantes/RecomendacionesExplicablesWidget";
+import { etiquetaContrato, etiquetaModalidad } from "@/lib/etiquetasVacante";
+import { urlImagenEmpresa } from "@/lib/imagenes/imagenesEmpresa";
 
 // FASE 2: Forzar Datos Frescos (Anti-Stale Cache)
 export const dynamic = 'force-dynamic';
@@ -68,21 +71,19 @@ export default async function InicioPage(props: { searchParams?: Promise<{ [key:
     }
 
     // Construir consulta dinámica
+    // RN-VAC-04 + RN-GEN-05: abiertas, vigentes y de empresas aprobadas con la cuenta activa.
     const whereClause: any = {
-        estatus: "ABIERTA",
-        empresa: {
-            estatus_verificacion: "APROBADA",
-        },
         AND: [
-            { OR: [{ fecha_limite: null }, { fecha_limite: { gte: new Date() } }] }
+            filtroVacanteVisibleParaEstudiantes()
         ]
     };
 
     if (q) {
         whereClause.AND.push({
             OR: [
-                { titulo: { contains: q } },
-                { empresa: { nombre_comercial: { contains: q } } }
+                // Sin distinguir mayúsculas, como el catálogo público
+                { titulo: { contains: q, mode: "insensitive" } },
+                { empresa: { nombre_comercial: { contains: q, mode: "insensitive" } } }
             ]
         });
     }
@@ -96,7 +97,7 @@ export default async function InicioPage(props: { searchParams?: Promise<{ [key:
     }
 
     // FASE 1: Consulta Prisma Blindada (Anti Over-fetching & Zero Trust)
-    const vacantes = await prisma.vacante.findMany({
+    const vacantesLeidas = await prisma.vacante.findMany({
         take: 30, // Anti-DoS
         where: whereClause,
         select: {
@@ -119,6 +120,11 @@ export default async function InicioPage(props: { searchParams?: Promise<{ [key:
             createdAt: "desc"
         }
     });
+
+    // HZ-133: el logo va por su dirección, no dentro del HTML
+    const vacantes = vacantesLeidas.map((v) => ({
+        ...v, empresa: { ...v.empresa, logo_url: urlImagenEmpresa(v.empresa.id, "logo", v.empresa.logo_url) },
+    }));
 
     const recRes = await obtenerRecomendacionesExplicablesAction();
 
@@ -216,10 +222,10 @@ export default async function InicioPage(props: { searchParams?: Promise<{ [key:
                                             v.tipo_contrato === 'MEDIO_TIEMPO' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30' :
                                             'bg-primary/10 text-primary border border-primary/30'
                                         )}>
-                                            {v.tipo_contrato.replace('_', ' ')}
+                                            {etiquetaContrato(v.tipo_contrato)}
                                         </span>
                                         <span className="px-3 py-1 bg-muted text-muted-foreground border border-border rounded-lg text-[10px] font-bold uppercase tracking-wider">
-                                            {v.modalidad}
+                                            {etiquetaModalidad(v.modalidad)}
                                         </span>
                                     </div>
                                     <div className="flex items-center gap-1 text-[11px] font-bold text-muted-foreground">

@@ -3,14 +3,15 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+// Fotos reales de la UT Chetumal, de su sitio oficial (página de instalaciones)
+import fotoEdificioUT from "../../../public/landing/ut-chetumal-edificio.jpg";
+import fotoFachadaUT from "../../../public/landing/ut-chetumal-fachada.jpg";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { LogoJoby } from "@/components/LogoJoby";
 import {
     Search,
     ArrowRight,
-    Briefcase,
-    Users,
-    Building2,
     ShieldCheck,
     CheckCircle2,
     Sparkles,
@@ -20,28 +21,42 @@ import {
     GraduationCap,
     Laptop,
     TrendingUp,
-    Award,
+    UserCheck,
+    QrCode,
     Clock,
-    Send,
-    Compass,
     FileCheck,
     Building,
     Menu,
     X,
-    ExternalLink,
     Zap,
     Cpu,
 } from "lucide-react";
-import { AnimatedCounter } from "@/components/AnimatedCounter";
+import { anioEnChetumal } from "@/lib/fechasChetumal";
 
-interface LandingClientProps {
-    indicadoresCargadosEn?: string;
-    estudiantes: number;
-    empresasVerificadas: number;
-    vacantesAbiertas: number;
-}
+// DEC-086 (D-07, HZ-82): la portada solo dice lo que Joby hace y no muestra indicadores (PM 2026-11-26). Los conteos
+// reales siguen en `src/lib/indicadoresPublicos.ts` (los usa «Acerca de»).
 
-export default function LandingClient({ estudiantes, empresasVerificadas, vacantesAbiertas }: LandingClientProps) {
+// La búsqueda de vacantes compara palabras del título, la descripción y la empresa (las vacantes no tienen carrera):
+// cada carrera busca una palabra corta que suele aparecer en sus vacantes, no su nombre completo
+const CARRERAS_POPULARES = [
+    { nombre: "Desarrollo y Gestión de Software", busqueda: "Software" },
+    { nombre: "Gastronomía", busqueda: "Gastronomía" },
+    { nombre: "Mecatrónica", busqueda: "Mecatrónica" },
+    { nombre: "Negocios y Mercadotecnia", busqueda: "Mercadotecnia" },
+];
+
+const CARRERAS_UT = [
+    { nombre: "TSU en Gastronomía", busqueda: "Gastronomía", icon: UtensilsCrossed },
+    { nombre: "TSU en Negocios", busqueda: "Mercadotecnia", icon: TrendingUp },
+    { nombre: "TSU en Mecatrónica", busqueda: "Mecatrónica", icon: Cpu },
+    { nombre: "TSU en TI", busqueda: "Software", icon: Laptop },
+    { nombre: "Lic. en Gastronomía", busqueda: "Gastronomía", icon: GraduationCap },
+    { nombre: "Lic. en Negocios", busqueda: "Mercadotecnia", icon: Building },
+    { nombre: "Ing. en Mecatrónica", busqueda: "Mecatrónica", icon: Zap },
+    { nombre: "Ing. de Software", busqueda: "Software", icon: Code2 },
+];
+
+export default function LandingClient() {
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     const [busqueda, setBusqueda] = useState("");
     const router = useRouter();
@@ -65,9 +80,8 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
             <header className="px-6 py-3.5 border-b border-slate-100 sticky top-0 bg-white/85 backdrop-blur-md z-50 transition-all">
                 <div className="container mx-auto flex items-center justify-between">
                     <Link href="/" className="flex items-center gap-2.5 group">
-                        <div className="w-8 h-8 bg-emerald-600 rounded-lg flex items-center justify-center text-white font-bold italic shadow-xs group-hover:bg-emerald-700 transition-colors">
-                            UT
-                        </div>
+                        {/* La portada lleva el logo de Joby; las demás pantallas conservan «UT» (PM, 2026-11-30) */}
+                        <LogoJoby tamano={32} prioridad decorativo />
                         <div className="flex items-center gap-1.5">
                             <span className="font-extrabold text-xl tracking-tight text-slate-900">Joby</span>
                             <span className="text-xs text-slate-500 font-medium hidden sm:inline">
@@ -162,7 +176,7 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                         </h1>
 
                         <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl mx-auto lg:mx-0">
-                            Joby conecta el talento de los estudiantes y egresados de la <strong className="text-slate-800">Universidad Tecnológica de Chetumal</strong> con empresas líderes, sin fricción, sin spam y con tu expediente oficial verificado.
+                            Joby conecta a los estudiantes y egresados de la <strong className="text-slate-800">Universidad Tecnológica de Chetumal</strong> con empresas que la universidad revisa antes de que publiquen vacantes. Te registras con tu correo institucional y sigues cada postulación desde tu panel.
                         </p>
 
                         {/* Búsqueda principal */}
@@ -173,7 +187,7 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                                     type="text"
                                     value={busqueda}
                                     onChange={(e) => setBusqueda(e.target.value)}
-                                    placeholder="¿Qué te gustaría aprender o en qué te gustaría trabajar?"
+                                    placeholder="Busca por puesto, empresa o palabra clave"
                                     className="w-full py-3 outline-none text-sm placeholder:text-slate-400 font-medium"
                                 />
                             </div>
@@ -185,14 +199,14 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                         {/* Carrera Tags */}
                         <div className="flex flex-wrap gap-2 justify-center lg:justify-start">
                             <span className="text-xs font-semibold text-slate-500 mr-2 self-center">Carreras populares:</span>
-                            {["Desarrollo y Gestión de Software", "Gastronomía", "Mecatrónica", "Negocios y Mercadotecnia"].map((carrera) => (
+                            {CARRERAS_POPULARES.map((carrera) => (
                                 <button
-                                    key={carrera}
+                                    key={carrera.nombre}
                                     type="button"
-                                    onClick={() => handleTagClick(carrera)}
+                                    onClick={() => handleTagClick(carrera.busqueda)}
                                     className="px-3 py-1.5 bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 text-slate-700 hover:text-emerald-700 text-xs font-semibold rounded-full transition-all shadow-sm"
                                 >
-                                    {carrera}
+                                    {carrera.nombre}
                                 </button>
                             ))}
                         </div>
@@ -202,11 +216,12 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                     <div className="relative max-w-lg mx-auto lg:max-w-none lg:ml-auto w-full">
                         <div className="relative rounded-3xl overflow-hidden shadow-2xl shadow-emerald-900/10 border-4 border-white bg-slate-100 aspect-[4/3]">
                             <Image
-                                src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=1200&q=80"
-                                alt="Estudiantes UT Chetumal colaborando"
+                                src={fotoEdificioUT}
+                                alt="Edificio de la UT Chetumal visto desde arriba, con dos personas caminando hacia la entrada"
                                 fill
                                 sizes="(max-width: 768px) 100vw, 50vw"
                                 className="object-cover"
+                                placeholder="blur"
                                 priority
                             />
                         </div>
@@ -218,8 +233,8 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                                     <ShieldCheck className="w-6 h-6" />
                                 </div>
                                 <div>
-                                    <p className="text-xs font-bold text-slate-900">100% Verificado</p>
-                                    <p className="text-[10px] text-slate-500 leading-tight">Empresa validada por la UTCH</p>
+                                    <p className="text-xs font-bold text-slate-900">Empresas verificadas</p>
+                                    <p className="text-[10px] text-slate-500 leading-tight">Revisadas por la UT Chetumal</p>
                                 </div>
                             </div>
                         </div>
@@ -228,58 +243,13 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                         <div className="absolute -top-4 -right-4 bg-white p-4 rounded-2xl shadow-xl border border-slate-100 hidden sm:block max-w-[200px]">
                             <div className="flex items-center gap-3">
                                 <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center shrink-0">
-                                    <TrendingUp className="w-6 h-6" />
+                                    <Clock className="w-6 h-6" />
                                 </div>
                                 <div>
-                                    <p className="text-xs font-bold text-slate-900">Estadía garantizada</p>
-                                    <p className="text-[10px] text-slate-500 leading-tight">Convenio institucional</p>
+                                    <p className="text-xs font-bold text-slate-900">Sigue tu postulación</p>
+                                    <p className="text-[10px] text-slate-500 leading-tight">Enviada, vista, en revisión</p>
                                 </div>
                             </div>
-                        </div>
-                    </div>
-                </div>
-
-                {/* INDICADORES */}
-                <div className="container mx-auto px-6 mt-20 max-w-5xl">
-                    <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-100 grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
-                        <div className="flex flex-col items-center p-3">
-                            <div className="w-10 h-10 rounded-xl bg-emerald-100/60 text-emerald-700 flex items-center justify-center mb-2">
-                                <Users className="w-5 h-5" />
-                            </div>
-                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                                +<AnimatedCounter target={estudiantes} />
-                            </div>
-                            <span className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">Estudiantes registrados</span>
-                        </div>
-
-                        <div className="flex flex-col items-center p-3">
-                            <div className="w-10 h-10 rounded-xl bg-teal-100/60 text-teal-700 flex items-center justify-center mb-2">
-                                <Building2 className="w-5 h-5" />
-                            </div>
-                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                                +<AnimatedCounter target={empresasVerificadas} />
-                            </div>
-                            <span className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">Empresas verificadas</span>
-                        </div>
-
-                        <div className="flex flex-col items-center p-3">
-                            <div className="w-10 h-10 rounded-xl bg-blue-100/60 text-blue-700 flex items-center justify-center mb-2">
-                                <Briefcase className="w-5 h-5" />
-                            </div>
-                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                                +<AnimatedCounter target={vacantesAbiertas} />
-                            </div>
-                            <span className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">Vacantes abiertas</span>
-                        </div>
-
-                        <div className="flex flex-col items-center p-3">
-                            <div className="w-10 h-10 rounded-xl bg-purple-100/60 text-purple-700 flex items-center justify-center mb-2 font-black">
-                                UTCH
-                            </div>
-                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                                <AnimatedCounter target={100} suffix="%" />
-                            </div>
-                            <span className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">Convenio institucional</span>
                         </div>
                     </div>
                 </div>
@@ -298,83 +268,86 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                             Todo lo que necesitas para tu primera gran oportunidad
                         </h2>
                         <p className="text-slate-600 text-sm sm:text-base">
-                            Olvídate de procesos burocráticos o portales confusos. Joby centraliza la vinculación laboral de tu universidad.
+                            Vacantes, postulaciones y seguimiento en un solo lugar: Joby es la bolsa de trabajo oficial de tu universidad.
                         </p>
                     </div>
 
                     {/* Bento Grid */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
 
-                        {/* Bento Card 1 (Wide 2-cols): Insignias y Certificaciones */}
+                        {/* Bento Card 1 (Wide 2-cols): el perfil del estudiante. Las insignias de empresa no se anuncian: hoy el
+                            estudiante no puede pedir la confirmación (HZ-114, DEC-086) */}
                         <div className="md:col-span-2 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white p-8 rounded-3xl relative overflow-hidden flex flex-col justify-between shadow-xl">
                             <div className="relative z-10 space-y-4 max-w-md">
                                 <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-                                    <Award className="w-5 h-5" />
+                                    <UserCheck className="w-5 h-5" />
                                 </div>
                                 <h3 className="text-2xl font-bold tracking-tight">
-                                    Valida tus habilidades con Insignias Universitarias
+                                    Tu perfil profesional, listo para compartir
                                 </h3>
                                 <p className="text-slate-300 text-sm leading-relaxed">
-                                    Al completar proyectos y estadías, tus tutores empresariales y la UT emiten insignias verificables directamente a tu perfil, demostrando tu experiencia ante futuros empleadores.
+                                    Agrega tus experiencias, proyectos y habilidades, arma tu CV en PDF con tus datos y comparte tu perfil con un enlace o un código QR cuando tú quieras.
                                 </p>
                             </div>
 
-                            {/* Visual Insignias Pills inside card */}
                             <div className="relative z-10 pt-8 flex flex-wrap gap-2.5">
                                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-sm border border-white/15 text-xs font-medium text-emerald-300">
                                     <CheckCircle2 className="w-3.5 h-3.5" />
-                                    Liderazgo en Proyectos
+                                    Experiencias y proyectos
                                 </span>
                                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-sm border border-white/15 text-xs font-medium text-teal-300">
                                     <Code2 className="w-3.5 h-3.5" />
-                                    Desarrollo Web Full-Stack
+                                    Habilidades
                                 </span>
                                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-sm border border-white/15 text-xs font-medium text-blue-300">
-                                    <UtensilsCrossed className="w-3.5 h-3.5" />
-                                    Cocina Internacional
+                                    <FileCheck className="w-3.5 h-3.5" />
+                                    CV en PDF
                                 </span>
                                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-sm border border-white/15 text-xs font-medium text-purple-300">
-                                    <Laptop className="w-3.5 h-3.5" />
-                                    Marketing Digital
+                                    <QrCode className="w-3.5 h-3.5" />
+                                    Enlace y código QR
                                 </span>
                             </div>
                         </div>
 
-                        {/* Bento Card 2 (Tall): Seguridad y Anti-IDOR */}
+                        {/* Bento Card 2 (Tall): lo que el estudiante controla de sus datos (RN-GEN-03, RN-POS-15) */}
                         <div className="bg-emerald-50/50 border border-emerald-100 p-8 rounded-3xl flex flex-col gap-5">
                             <div className="w-10 h-10 rounded-xl bg-white text-emerald-700 flex items-center justify-center shadow-sm">
                                 <ShieldCheck className="w-5 h-5" />
                             </div>
                             <h3 className="text-xl font-bold tracking-tight text-slate-900">
-                                Tus datos están seguros
+                                Tú decides qué se ve
                             </h3>
                             <p className="text-slate-600 text-sm leading-relaxed">
-                                Joby cumple con la Ley Federal de Protección de Datos Personales. Las empresas solo ven tu expediente oficial validado por la UT.
+                                Tu perfil público solo se ve si tú lo activas y no muestra tu matrícula; tu CV aparece ahí solo si quieres. Tu teléfono lo ve únicamente la empresa que te selecciona.
                             </p>
-                            <div className="mt-auto bg-white p-3 rounded-2xl border border-emerald-100 shadow-sm flex items-center gap-3">
+                            <Link
+                                href="/aviso-de-privacidad"
+                                className="mt-auto bg-white p-3 rounded-2xl border border-emerald-100 shadow-sm flex items-center gap-3 hover:border-emerald-300 transition-colors"
+                            >
                                 <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700">
                                     <FileCheck className="w-4 h-4" />
                                 </div>
-                                <p className="text-xs font-bold text-slate-700">
-                                    Privacidad desde el diseño
-                                </p>
-                            </div>
+                                <span className="text-xs font-bold text-slate-700">
+                                    Lee el aviso de privacidad
+                                </span>
+                            </Link>
                         </div>
 
-                        {/* Bento Card 3 (Wide): Empresas Aliadas */}
+                        {/* Bento Card 3 (Wide): la revisión de empresas (RN-EMP-01, RN-EMP-07) */}
                         <div className="md:col-span-2 bg-slate-50 border border-slate-100 p-8 rounded-3xl flex flex-col md:flex-row items-center gap-8 shadow-sm">
                             <div className="flex-1 space-y-4">
                                 <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-blue-700 flex items-center justify-center shadow-sm">
                                     <Building className="w-5 h-5" />
                                 </div>
                                 <h3 className="text-xl font-bold tracking-tight text-slate-900">
-                                    Conecta con empresas líderes en Quintana Roo
+                                    Empresas revisadas antes de publicar
                                 </h3>
                                 <p className="text-slate-600 text-sm leading-relaxed">
-                                    Más de <strong className="text-slate-800 font-semibold">1,200 estudiantes</strong> activos en Quintana Roo
+                                    La UT revisa los datos de cada empresa antes de que pueda publicar vacantes en Joby.
                                 </p>
                                 <p className="text-slate-500 text-xs">
-                                    El programa oficial de vinculación institucional más grande del estado.
+                                    Si una empresa deja de cumplir las reglas, la universidad puede suspenderla y sus vacantes dejan de verse.
                                 </p>
                             </div>
 
@@ -385,11 +358,11 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                                 </div>
                                 <div className="p-2 rounded-lg bg-emerald-50 text-emerald-800 font-medium flex items-center justify-between gap-4">
                                     <span>Desarrollador Junior</span>
-                                    <span className="font-bold text-[10px] bg-emerald-600 text-white px-1.5 py-0.5 rounded">En revisión</span>
+                                    <span className="font-bold text-[10px] bg-emerald-600 text-white px-1.5 py-0.5 rounded">En Revisión</span>
                                 </div>
                                 <div className="p-2 rounded-lg bg-slate-50 text-slate-600 font-medium flex items-center justify-between gap-4">
-                                    <span>Auxiliar Contable</span>
-                                    <span className="font-bold text-[10px] bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">Postulado</span>
+                                    <span>Auxiliar de Mercadotecnia</span>
+                                    <span className="font-bold text-[10px] bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">Enviada</span>
                                 </div>
                             </div>
                         </div>
@@ -420,7 +393,7 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                             </div>
                             <h3 className="font-bold text-slate-900 text-lg">Crea tu cuenta institucional</h3>
                             <p className="text-sm text-slate-600 leading-relaxed">
-                                Regístrate como estudiante ingresando tu carrera, cuatrimestre y datos de contacto oficiales.
+                                Regístrate con tu correo @utchetumal.edu.mx, tu matrícula, tu carrera y tu cuatrimestre (o si ya egresaste), y confirma tu correo con un código.
                             </p>
                         </div>
 
@@ -431,7 +404,7 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                             </div>
                             <h3 className="font-bold text-slate-900 text-lg">Explora y filtra vacantes</h3>
                             <p className="text-sm text-slate-600 leading-relaxed">
-                                Filtra por tipo de vacante: estadía profesional, servicio social, empleo de medio tiempo o tiempo completo.
+                                Filtra por tipo de vacante (estadía, medio tiempo o tiempo completo) y por modalidad (presencial, híbrido o remoto).
                             </p>
                         </div>
 
@@ -440,9 +413,9 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                             <div className="w-12 h-12 rounded-2xl bg-blue-100/70 text-blue-700 flex items-center justify-center font-bold text-lg mb-2">
                                 3
                             </div>
-                            <h3 className="font-bold text-slate-900 text-lg">Postúlate en un clic</h3>
+                            <h3 className="font-bold text-slate-900 text-lg">Postúlate y sigue tu proceso</h3>
                             <p className="text-sm text-slate-600 leading-relaxed">
-                                Envía tu postulación directamente a recursos humanos y recibe retroalimentación en tu panel personal.
+                                Envía tu postulación con tu CV y ve en tu panel cuándo la empresa la vio, la está revisando o te respondió.
                             </p>
                         </div>
                     </div>
@@ -472,20 +445,11 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 max-w-6xl mx-auto">
-                        {[
-                            { nombre: "TSU en Gastronomía", icon: UtensilsCrossed },
-                            { nombre: "TSU en Negocios", icon: TrendingUp },
-                            { nombre: "TSU en Mecatrónica", icon: Cpu },
-                            { nombre: "TSU en TI", icon: Laptop },
-                            { nombre: "Lic. en Gastronomía", icon: GraduationCap },
-                            { nombre: "Lic. en Negocios", icon: Building },
-                            { nombre: "Ing. en Mecatrónica", icon: Zap },
-                            { nombre: "Ing. de Software", icon: Code2 },
-                        ].map((carrera) => (
+                        {CARRERAS_UT.map((carrera) => (
                             <button
                                 key={carrera.nombre}
                                 type="button"
-                                onClick={() => handleTagClick(carrera.nombre)}
+                                onClick={() => handleTagClick(carrera.busqueda)}
                                 className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md hover:border-emerald-200 transition-all group flex flex-col items-center text-center"
                             >
                                 <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mb-3 group-hover:bg-emerald-100 transition-colors">
@@ -500,7 +464,16 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
 
             {/* 7. CTA FINAL */}
             <section className="py-20 bg-emerald-700 text-white relative overflow-hidden">
-                <div className="absolute inset-0 bg-gradient-to-br from-emerald-700 via-emerald-800 to-teal-900" />
+                {/* La fachada de la UT, tenue bajo el verde: es decorativa */}
+                <Image
+                    src={fotoFachadaUT}
+                    alt=""
+                    fill
+                    sizes="100vw"
+                    className="object-cover object-[center_25%]"
+                    placeholder="blur"
+                />
+                <div className="absolute inset-0 bg-gradient-to-br from-emerald-700/90 via-emerald-800/90 to-teal-900/95" />
                 <div className="container mx-auto px-6 relative z-10 text-center max-w-3xl">
                     <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-4">
                         Empieza tu camino profesional en la UT Chetumal
@@ -529,7 +502,7 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                 <div className="container mx-auto px-6 grid grid-cols-2 sm:grid-cols-4 gap-8">
                     <div className="col-span-2 sm:col-span-1">
                         <div className="flex items-center gap-2 mb-4">
-                            <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold italic">UT</div>
+                            <LogoJoby tamano={28} decorativo />
                             <span className="font-bold text-slate-800 text-lg">Joby</span>
                         </div>
                         <p className="leading-relaxed">
@@ -566,7 +539,7 @@ export default function LandingClient({ estudiantes, empresasVerificadas, vacant
                     </div>
                 </div>
                 <div className="container mx-auto px-6 mt-10 pt-6 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
-                    <p>© {new Date().getFullYear()} Joby · Plataforma oficial UT Chetumal.</p>
+                    <p>© {anioEnChetumal()} Joby · Plataforma oficial UT Chetumal.</p>
                     <p className="text-xs">Hecho con enfoque institucional para la comunidad UTCH.</p>
                 </div>
             </footer>

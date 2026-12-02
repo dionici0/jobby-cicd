@@ -58,7 +58,7 @@ function candidato(estatus: EstatusPostulacion = EstatusPostulacion.VISTA): Cand
         id: 11, vacanteId: 3, estudianteId: 9, estatus, version: 6,
         editableHasta: new Date(fecha.getTime() - 1), primeraVistaAt: fecha,
         resueltaAt: null, canceladaAt: null, motivoResolucion: null,
-        cv_url_snapshot: null, perfil_snapshot: null, vacante_snapshot: null,
+        cvArchivoId: null, perfil_snapshot: null, vacante_snapshot: null,
         createdAt: fecha, updatedAt: fecha,
         estudiante: { id: 9, nombre: "Ana", apellidoPaterno: "Perez", usuarioId: 20,
             usuario: { id: 20, correo: "ana@example.test" } },
@@ -129,6 +129,20 @@ describe("procesarLoteCierreVacante", () => {
         expect(mocks.notificacion.mock.invocationCallOrder[0]).toBeLessThan(mocks.outbox.mock.invocationCallOrder[0]);
         expect(mocks.asignacion).not.toHaveBeenCalled();
         expect(mocks.editarVacante).not.toHaveBeenCalled();
+    });
+
+    it("RN-CTA-11 con la empresa desactivada, rechaza con un mensaje neutro que no dice por qué y el cierre lo firma la escuela", async () => {
+        configurarConclusion("EMPRESA_DESACTIVADA");
+        mocks.candidatos.mockResolvedValue([candidato()]);
+        expect(await procesarLoteCierreVacante()).toEqual({ procesados: 1, finalizado: true, cursor: 11 });
+        expect(mocks.cambio.mock.calls[0][0].data).toMatchObject({ estatus: "RECHAZADA", motivoResolucion: "EMPRESA_DESACTIVADA" });
+        const neutro = "Esta vacante se cerró y tu postulación ya no continuará. Gracias por tu interés; sigue explorando otras vacantes en Joby.";
+        expect(mocks.evento.mock.calls[0][0].data).toMatchObject({ actorRol: "ADMIN", actorId: null, mensajePublico: neutro });
+        expect(mocks.notificacion.mock.calls[0][0].data).toMatchObject({ usuarioId: 20, titulo: "La vacante se cerró" });
+        expect(mocks.outbox.mock.calls[0][0].data).toMatchObject({ claveDeduplicacion: "rechazo-empresa-desactivada:11:7", asunto: "Actualización: Vacante" });
+        const mensajes = [mocks.evento.mock.calls[0][0].data.mensajePublico, mocks.notificacion.mock.calls[0][0].data.mensaje,
+            mocks.outbox.mock.calls[0][0].data.mensaje].join(" ");
+        expect(mensajes).not.toMatch(/desactiv|suspend|Empresa |motivo/i);
     });
 
     it("no duplica efectos al repetir un cierre de empresa completado ni al recibir otro job sin pendientes", async () => {
@@ -313,6 +327,13 @@ describe("procesarLoteCierreVacante", () => {
     it("consulta solo 25 rutas elegibles por updatedAt, createdAt e id", async () => {
         await procesarLoteCierreVacante();
         expect(mocks.ruta).toHaveBeenCalledWith({ where: { estado: { in: ["PENDIENTE", "EN_PROCESO"] } },
+            orderBy: [{ updatedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }], take: 25,
+            select: { id: true, vacanteId: true } });
+    });
+
+    it("RN-NOT-09 con trabajoId la tarea diaria procesa solo ese trabajo", async () => {
+        await procesarLoteCierreVacante(25, 7);
+        expect(mocks.ruta).toHaveBeenCalledWith({ where: { estado: { in: ["PENDIENTE", "EN_PROCESO"] }, id: 7 },
             orderBy: [{ updatedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }], take: 25,
             select: { id: true, vacanteId: true } });
     });

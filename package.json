@@ -10,8 +10,17 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:integracion": "vitest run --no-file-parallelism .integration.test.",
     "test:coverage": "vitest run --coverage",
-    "seed:stress": "tsx prisma/seed-stress.ts"
+    "seed:stress": "tsx prisma/seed-stress.ts",
+    "produccion:revisar": "tsx src/scripts/produccion/revisar.ts",
+    "produccion:migrar": "tsx src/scripts/produccion/migrar.ts",
+    "produccion:admin": "tsx src/scripts/produccion/superadmin.ts",
+    "datos:normalizar-habilidades": "tsx src/scripts/normalizar-habilidades.ts",
+    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "e2e:compilar": "tsx e2e/apoyo/compilar.ts",
+    "e2e:reporte": "playwright show-report e2e/.reporte",
+    "e2e:borrar-bd": "tsx e2e/apoyo/borrar-bd.ts"
   },
   "dependencies": {
     "@capacitor/core": "^8.5.3",
@@ -38,13 +47,13 @@
     "react-dom": "19.2.3",
     "react-easy-crop": "^5.5.7",
     "react-hook-form": "^7.72.0",
-    "resend": "^6.10.0",
     "sonner": "^2.0.7",
     "sqids": "^0.3.0",
     "tailwind-merge": "^3.4.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@playwright/test": "1.61.1",
     "@tailwindcss/postcss": "^4",
     "@testing-library/jest-dom": "^7.0.0",
     "@testing-library/react": "^16.3.2",

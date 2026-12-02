@@ -29,9 +29,8 @@ export default function CompletarPerfilAdminPage() {
             setLoading(false)
         } else {
             toast.success("¡Perfil actualizado!", { id: idCarga })
-            // Redirigir al inicio del panel
+            // HZ-116: la acción ya refrescó el layout, que ahora muestra el panel; solo queda ir al inicio
             router.push("/admin")
-            router.refresh()
         }
     }
 

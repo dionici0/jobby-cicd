@@ -14,6 +14,7 @@ import { redirect } from "next/navigation";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { MobileShell } from "@/components/mobile/MobileShell";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
+import { estaEncendido } from "@/lib/interruptores";
 
 export default async function MobileProtectedLayout({
     children,
@@ -34,7 +35,7 @@ export default async function MobileProtectedLayout({
             defaultTheme="system"
             enableSystem
         >
-            <MobileShell>{children}</MobileShell>
+            <MobileShell funciones={{ chat: estaEncendido("chat"), comunidad: estaEncendido("comunidad") }}>{children}</MobileShell>
         </ThemeProvider>
     );
 }
