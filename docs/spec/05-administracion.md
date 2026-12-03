@@ -112,8 +112,8 @@ solo en la suya, así que «Empresas Activas» ya no las cuenta (DEC-091).
 
 - **Comunidad para usuarios:** en beta (DEC-096). Se enciende con `INTERRUPTOR_COMUNIDAD=true` (RN-GEN-01); el chat
   sigue apagado. Se llega con «Comunidad · Beta» en el menú del estudiante (`Sidebar.tsx`), de la empresa
-  (`SidebarEmpresa.tsx`) y en la pestaña de la app (`MobileBottomNav.tsx`). Incluye muro, comentarios, «me gusta»,
-  compartir, seguir, conexiones y grupos por carrera, sin imágenes. Para publicar y comentar, el estudiante activa
+  (`SidebarEmpresa.tsx`) y en la pestaña de la app (`MobileBottomNav.tsx`). Incluye un muro general, comentarios, «me
+  gusta», compartir y grupos por carrera, sin imágenes. Sin seguir, solicitudes ni conexiones (DEC-097). Para publicar y comentar, el estudiante activa
   «Presencia Social en Joby» en Configuración; el muro se lo avisa.
 - **Reportes:** botón «Reportar» en publicaciones, comentarios y el perfil público de la empresa (`ModalReportar.tsx`),
   en la web y en la app; no en lo propio. Lo usan estudiantes y empresas. Motivos: spam, acoso, suplantación, fraude o

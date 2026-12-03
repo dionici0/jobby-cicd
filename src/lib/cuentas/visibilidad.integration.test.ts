@@ -33,8 +33,6 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn(), 
 
 import { obtenerMuroComunidadAction } from "@/actions/comunidad/publicaciones";
 import { obtenerComentariosPublicacionAction } from "@/actions/comunidad/comentarios";
-import { obtenerConexionesAction } from "@/actions/comunidad/conexiones";
-import { PERFIL_VISIBLE } from "./visibilidad";
 
 const PREFIJO = "kan45-vis";
 type Cuenta = Awaited<ReturnType<typeof crearCuenta>>;
@@ -158,14 +156,4 @@ describe.skipIf(!runtime.url)("RN-GEN-05 en PostgreSQL", () => {
         expect(propio?.autorPerfil.noDisponible).toBeFalsy();
     });
 
-    it("RN-GEN-05 los seguidores solo cuentan perfiles que se muestran", async () => {
-        expect(await db().seguimiento.count({ where: { seguidoPerfilId: aprobada.perfil.id, seguidor: PERFIL_VISIBLE } })).toBe(1);
-    });
-
-    it("RN-GEN-05 las conexiones solo traen contrapartes que se muestran", async () => {
-        runtime.viewer = ana.viewer;
-        const resultado = await obtenerConexionesAction() as { conexiones: unknown[]; recibidas: unknown[] };
-        expect(resultado.conexiones).toHaveLength(1);
-        expect(resultado.recibidas).toHaveLength(0);
-    });
 });

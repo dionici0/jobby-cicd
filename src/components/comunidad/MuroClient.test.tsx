@@ -59,34 +59,37 @@ describe("MuroClient (HZ-129)", () => {
         await act(() => cliente.invalidateQueries({ queryKey: [CLAVE_MURO] }));
 
         expect(await screen.findByText("Recién publicada")).toBeInTheDocument();
-        expect(obtenerMuroComunidadAction).toHaveBeenCalledWith({ filtro: "TODO", cursor: undefined, limite: 10 });
+        expect(obtenerMuroComunidadAction).toHaveBeenCalledWith({ cursor: undefined, limite: 10 });
     });
 
-    it("HZ-69 lo retirado se quita de todas las pestañas del muro, no solo de la abierta", async () => {
-        const cliente = nuevoCliente();
-        cliente.setQueryData([CLAVE_MURO, "EMPRESAS"], { pages: [{ publicaciones: [publicacion(1, "Primera")], siguienteCursor: null }], pageParams: [null] });
+    it("DEC-097 es un solo muro general: sin pestañas «Todas», «Siguiendo» ni «Empresas»", () => {
         render(<MuroClient publicacionesIniciales={[publicacion(1, "Primera")]} siguienteCursorInicial={null} />,
-            { wrapper: conConsultas(cliente) });
+            { wrapper: conConsultas(nuevoCliente()) });
+
+        for (const pestana of ["Todas", "Siguiendo", "Empresas"]) {
+            expect(screen.queryByRole("button", { name: pestana })).not.toBeInTheDocument();
+        }
+    });
+
+    it("lo retirado se quita del muro", async () => {
+        render(<MuroClient publicacionesIniciales={[publicacion(1, "Primera")]} siguienteCursorInicial={null} />,
+            { wrapper: conConsultas(nuevoCliente()) });
 
         fireEvent.click(screen.getByRole("button", { name: "Retirar 1" }));
 
-        const empresas = cliente.getQueryData<{ pages: { publicaciones: unknown[] }[] }>([CLAVE_MURO, "EMPRESAS"]);
-        expect(empresas?.pages[0].publicaciones).toEqual([]);
         await waitFor(() => expect(screen.queryByText("Primera")).not.toBeInTheDocument());
     });
 
-    it("si no carga, lo dice en la pantalla y deja reintentar", async () => {
-        vi.mocked(obtenerMuroComunidadAction)
-            .mockResolvedValueOnce({ error: "Ocurrió un error al cargar las publicaciones." } as never)
-            .mockResolvedValueOnce({ publicaciones: [publicacion(5, "De una empresa")], siguienteCursor: null } as never);
-        render(<MuroClient publicacionesIniciales={[]} siguienteCursorInicial={null} />, { wrapper: conConsultas(nuevoCliente()) });
+    it("si falla al volver a pedirlo, sigue mostrando lo que ya tenía", async () => {
+        const cliente = nuevoCliente();
+        vi.mocked(obtenerMuroComunidadAction).mockResolvedValue({ error: "Ocurrió un error al cargar las publicaciones." } as never);
+        render(<MuroClient publicacionesIniciales={[publicacion(1, "Primera")]} siguienteCursorInicial={null} />,
+            { wrapper: conConsultas(cliente) });
 
-        fireEvent.click(screen.getByRole("button", { name: "Empresas" }));
+        await act(() => cliente.invalidateQueries({ queryKey: [CLAVE_MURO] }));
 
-        expect(await screen.findByRole("alert")).toHaveTextContent("No se pudieron cargar las publicaciones.");
-        fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
-        expect(await screen.findByText("De una empresa")).toBeInTheDocument();
-        expect(obtenerMuroComunidadAction).toHaveBeenLastCalledWith({ filtro: "EMPRESAS", cursor: undefined, limite: 10 });
+        await waitFor(() => expect(obtenerMuroComunidadAction).toHaveBeenCalled());
+        expect(screen.getByText("Primera")).toBeInTheDocument();
     });
 });
 

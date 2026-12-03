@@ -14,7 +14,14 @@ export const TIPOS_AVISO_COMUNIDAD: readonly TipoNotificacion[] = [
     TipoNotificacion.COMPARTO_PUBLICACION,
 ];
 
+/** DEC-097: ya no hay solicitudes de seguimiento; las que quedaron guardadas no se muestran ni se cuentan nunca. */
+export const TIPOS_AVISO_RETIRADOS: readonly TipoNotificacion[] = [
+    TipoNotificacion.SOLICITUD_SEGUIMIENTO,
+    TipoNotificacion.SOLICITUD_SEGUIMIENTO_ACEPTADA,
+];
+
 /** Condición para cualquier consulta o conteo de avisos de la campana y del historial. */
 export function filtroAvisosVisibles(): Prisma.NotificacionWhereInput {
-    return estaEncendido("comunidad") ? {} : { tipo: { notIn: [...TIPOS_AVISO_COMUNIDAD] } };
+    const ocultos = estaEncendido("comunidad") ? TIPOS_AVISO_RETIRADOS : [...TIPOS_AVISO_COMUNIDAD, ...TIPOS_AVISO_RETIRADOS];
+    return { tipo: { notIn: [...new Set(ocultos)] } };
 }

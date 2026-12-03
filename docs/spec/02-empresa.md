@@ -363,13 +363,13 @@ Decisión: 🟢 Aprobada (DEC-027, DEC-072, DEC-085) · Código: ✅ Cumple (KAN
     «Esta empresa no está disponible por ahora», sin ningún dato de la empresa, con título «Empresa no disponible» y
     sin vista previa del enlace.
   - **Vista previa:** la propia empresa y los admins con la cuenta activa ven el perfil con un aviso, sin
-    «Compartir», «Seguir» ni «Reportar», y sus publicaciones no se reportan ni se comparten. En la pestaña ven el
+    «Compartir» ni «Reportar», y sus publicaciones no se reportan ni se comparten. En la pestaña ven el
     nombre de la empresa.
   - **Insignias:** «Empresa Verificada» solo si se muestra; sus publicaciones llevan su estado real, así que
     «Validada» solo sale si está aprobada.
   - **Sin escribir en la base:** el perfil de comunidad de la empresa se crea al aprobarla (`aprobarEmpresa`, y la
-    migración `kan39_perfil_publico` para las aprobadas que no lo tenían). Si no lo tiene, no hay «Seguir» ni
-    «Reportar».
+    migración `kan39_perfil_publico` para las aprobadas que no lo tenían). Si no lo tiene, no hay «Reportar».
+    Desde DEC-097 nadie la sigue: no hay botón ni contador de seguidores.
   - **Estudiantes (HZ-63, provisional):** solo se listan las experiencias confirmadas (la tarjeta dice
     «Confirmada»). La comunidad de Joby (un estudiante o un admin activos, o una empresa aprobada y activa) ve todas las
     compartidas en el muro; los demás, también una empresa recién registrada, solo las de quien activó «Compartir mi

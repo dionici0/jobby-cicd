@@ -32,7 +32,6 @@ import GallerySection from "@/components/GallerySection";
 import { headers } from "next/headers";
 import { faltantesParaPostular } from "@/lib/perfilEstudiante";
 import { estadoBotonPostular, type EstadoBotonPostular } from "@/lib/reglasPostulacion";
-import BotonSeguirEmpresa from "@/components/comunidad/BotonSeguirEmpresa";
 import ModalReportar from "@/components/comunidad/ModalReportar";
 import PublicacionCard from "@/components/comunidad/PublicacionCard";
 import { obtenerTestimoniosEmpresaAction } from "@/actions/empresas/testimonios";
@@ -43,7 +42,6 @@ import { textoCierrePostulaciones } from "@/lib/vacanteFechaLimite";
 import { fechaGuardadaComoCalendario } from "@/lib/fechasChetumal";
 import {
     ESTUDIANTE_VISIBLE,
-    PERFIL_VISIBLE,
     SELECT_VISIBILIDAD_EMPRESA,
     empresaVisible,
 } from "@/lib/cuentas/visibilidad";
@@ -307,8 +305,8 @@ export default async function EmpresaPublicPage({ params, searchParams }: Params
     }
 
     // RN-EMP-14 (DEC-027, HZ-48): abrir el perfil no escribe en la base. El perfil de comunidad se crea al aprobar a
-    // la empresa; si no lo tiene, no hay «Seguir» ni «Reportar».
-    // Con la comunidad apagada (RN-GEN-01) no se consulta nada suyo: sin «Seguir», «Reportar» ni publicaciones
+    // la empresa; si no lo tiene, no hay «Reportar».
+    // Con la comunidad apagada (RN-GEN-01) no se consulta nada suyo: sin «Reportar» ni publicaciones
     const comunidadDisponible = estaEncendido("comunidad");
     const perfilEmpresa = comunidadDisponible
         ? await prisma.perfilComunidad.findUnique({
@@ -316,26 +314,16 @@ export default async function EmpresaPublicPage({ params, searchParams }: Params
         })
         : null;
 
-    // RN-GEN-05: solo cuentan los seguidores que se pueden mostrar.
-    const conteoSeguidores = perfilEmpresa
-        ? await prisma.seguimiento.count({ where: { seguidoPerfilId: perfilEmpresa.id, seguidor: PERFIL_VISIBLE } })
-        : 0;
-
-    // «Seguir» lo usa quien tiene sesión de estudiante o de otra empresa: sin sesión el servidor lo rechazaría, y la dueña no
-    // se sigue a sí misma. Su perfil de comunidad puede no existir todavía (se crea al seguir); solo sirve para saber si ya
-    // la sigue y a qué publicaciones dio «me gusta».
-    const puedeSeguir = comunidadDisponible && !!session && !esDuena && !!(usuarioInfo?.estudiante || usuarioInfo?.empresa);
-    const perfilVisitante = puedeSeguir
+    // DEC-097: ya no se sigue a empresas. El perfil de comunidad del visitante (estudiante u otra empresa) solo sirve para
+    // saber a qué publicaciones dio «me gusta»; puede no existir todavía.
+    const conPerfilVisitante = comunidadDisponible && !!session && !esDuena && !!(usuarioInfo?.estudiante || usuarioInfo?.empresa);
+    const perfilVisitante = conPerfilVisitante
         ? await prisma.perfilComunidad.findFirst({
             where: { OR: [{ estudiante: { usuarioId: session.userId } }, { empresa: { usuarioId: session.userId } }] },
             select: { id: true },
         })
         : null;
     const miPerfilId = perfilVisitante?.id ?? null;
-    const siguiendoEmpresa = !!(miPerfilId && perfilEmpresa && await prisma.seguimiento.findUnique({
-        where: { seguidorPerfilId_seguidoPerfilId: { seguidorPerfilId: miPerfilId, seguidoPerfilId: perfilEmpresa.id } },
-        select: { id: true },
-    }));
 
     // Publicaciones de la empresa
     const publicacionesEmpresaRaw = !comunidadDisponible ? [] : await prisma.publicacion.findMany({
@@ -527,7 +515,7 @@ export default async function EmpresaPublicPage({ params, searchParams }: Params
                             </h1>
 
                             <div className="pt-2 flex flex-wrap items-center gap-3 justify-center md:justify-start">
-                                {/* En vista previa no se comparte, sigue ni reporta: nadie más puede abrirlo */}
+                                {/* En vista previa no se comparte ni reporta: nadie más puede abrirlo */}
                                 {!vistaPrevia && (
                                     <ShareButton
                                         {...textosCompartir}
@@ -537,28 +525,11 @@ export default async function EmpresaPublicPage({ params, searchParams }: Params
                                     />
                                 )}
                                 {!vistaPrevia && perfilEmpresa && (
-                                    <>
-                                        <BotonSeguirEmpresa
-                                            destinoPerfilId={perfilEmpresa.id}
-                                            inicialSiguiendo={siguiendoEmpresa}
-                                            inicialConteoSeguidores={conteoSeguidores}
-                                            nombreEmpresa={empresa.nombre_comercial}
-                                            puedeSeguir={puedeSeguir}
-                                        />
-                                        <ModalReportar
-                                            tipoDestino="PERFIL_EMPRESA"
-                                            targetId={perfilEmpresa.id}
-                                            tituloElemento={`Empresa ${empresa.nombre_comercial}`}
-                                        />
-                                    </>
-                                )}
-                                {highlightedVacante && (
-                                    <a 
-                                        href="#vacante-seleccionada"
-                                        className="inline-flex items-center gap-2 px-4 py-2 bg-teal-500 hover:bg-teal-400 text-white font-extrabold text-xs uppercase tracking-wider rounded-2xl shadow-lg shadow-teal-500/20 transition-all"
-                                    >
-                                        <span>🎯 Ver vacante seleccionada</span>
-                                    </a>
+                                    <ModalReportar
+                                        tipoDestino="PERFIL_EMPRESA"
+                                        targetId={perfilEmpresa.id}
+                                        tituloElemento={`Empresa ${empresa.nombre_comercial}`}
+                                    />
                                 )}
                             </div>
                         </div>

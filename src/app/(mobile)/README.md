@@ -31,9 +31,8 @@ src/app/(mobile)/
 ├── login/page.tsx            # login forzado tipo=estudiante
 ├── recuperar-contrasena/     # wrapper del flow existente
 ├── comunidad/
-│   ├── page.tsx              # muro (MuroClient)
-│   ├── carrera/page.tsx      # GrupoCarreraClient
-│   └── red/page.tsx          # RedEstudiantilClient
+│   ├── page.tsx              # muro general (MuroClient), sin seguir ni conexiones (DEC-097)
+│   └── carrera/page.tsx      # GrupoCarreraClient
 ├── chat/
 │   ├── page.tsx              # bandeja (BandejaMensajesPageContent)
 │   └── [conversacionId]/page.tsx  # hilo + banner monitoreo

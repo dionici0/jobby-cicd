@@ -1,7 +1,7 @@
 import { isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EstadoCuenta, EstatusEmpresa, EstatusPostulacion, RolUsuario } from "@prisma/client";
-import { ESTUDIANTE_VISIBLE, PERFIL_VISIBLE } from "@/lib/cuentas/visibilidad";
+import { ESTUDIANTE_VISIBLE } from "@/lib/cuentas/visibilidad";
 import { encodeId } from "@/lib/hash";
 import { MOTIVO_CUENTA_DESACTIVADA } from "@/lib/reglasPostulacion";
 
@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
     leerIntencion: vi.fn(),
     PostularButton: vi.fn(() => null),
     ShareButton: vi.fn(() => null),
-    BotonSeguirEmpresa: vi.fn(() => null),
     ModalReportar: vi.fn(() => null),
     SeccionTestimonios: vi.fn(() => null),
 }));
@@ -54,7 +53,6 @@ vi.mock("@/actions/empresas/testimonios", () => ({ obtenerTestimoniosEmpresaActi
 vi.mock("@/components/ShareButton", () => ({ default: mocks.ShareButton }));
 vi.mock("@/components/PostularButton", () => ({ default: mocks.PostularButton }));
 vi.mock("@/components/GallerySection", () => ({ default: () => null }));
-vi.mock("@/components/comunidad/BotonSeguirEmpresa", () => ({ default: mocks.BotonSeguirEmpresa }));
 vi.mock("@/components/comunidad/ModalReportar", () => ({ default: mocks.ModalReportar }));
 vi.mock("@/components/comunidad/PublicacionCard", () => ({ default: () => null }));
 vi.mock("@/components/empresa/SeccionTestimoniosEmpresa", () => ({ default: mocks.SeccionTestimonios }));
@@ -198,7 +196,6 @@ describe("/perfil-publico-empresa/[id]", () => {
         expect(contieneTexto(pagina, AVISO_VISTA_PREVIA_EMPRESA)).toBe(true);
         expect(contieneTexto(pagina, "Empresa Verificada")).toBe(false);
         expect(propsDe(pagina, mocks.ShareButton)).toBeNull();
-        expect(propsDe(pagina, mocks.BotonSeguirEmpresa)).toBeNull();
         expect(propsDe(pagina, mocks.ModalReportar)).toBeNull();
     });
 
@@ -223,7 +220,7 @@ describe("/perfil-publico-empresa/[id]", () => {
         expect(isValidElement(pagina) && pagina.type).toBe(EmpresaNoDisponible);
     });
 
-    it("RN-EMP-14 (HZ-46) una empresa aprobada dice «Empresa Verificada» y se comparte, sigue y reporta", async () => {
+    it("RN-EMP-14 (HZ-46) una empresa aprobada dice «Empresa Verificada» y se comparte y reporta", async () => {
         mocks.findEmpresa.mockResolvedValue(empresaFixture(EstatusEmpresa.APROBADA, EstadoCuenta.ACTIVA));
 
         const pagina = await abrirPerfil();
@@ -231,47 +228,25 @@ describe("/perfil-publico-empresa/[id]", () => {
         expect(contieneTexto(pagina, "Empresa Verificada")).toBe(true);
         expect(contieneTexto(pagina, AVISO_VISTA_PREVIA_EMPRESA)).toBe(false);
         expect(propsDe(pagina, mocks.ShareButton)).not.toBeNull();
-        expect(propsDe(pagina, mocks.BotonSeguirEmpresa)).toMatchObject({ destinoPerfilId: PERFIL_EMPRESA_ID });
         expect(propsDe(pagina, mocks.ModalReportar)).toMatchObject({ targetId: PERFIL_EMPRESA_ID });
     });
 
-    it("HZ-130 sin sesión se ve cuántos la siguen, pero no hay «Seguir»: el servidor lo rechazaría", async () => {
-        mocks.findEmpresa.mockResolvedValue(empresaFixture(EstatusEmpresa.APROBADA, EstadoCuenta.ACTIVA));
-        mocks.contarSeguimientos.mockResolvedValue(4);
-
-        const pagina = await abrirPerfil();
-
-        expect(propsDe(pagina, mocks.BotonSeguirEmpresa)).toMatchObject({ puedeSeguir: false, inicialConteoSeguidores: 4 });
-        expect(mocks.findPerfilVisitante).not.toHaveBeenCalled();
-    });
-
-    it.each([
-        { caso: "de estudiante", visitante: { rol: RolUsuario.ESTUDIANTE, estudiante: { id: 2 }, empresa: null } },
-        { caso: "de otra empresa", visitante: { rol: RolUsuario.EMPRESA, estudiante: null, empresa: { estatus_verificacion: EstatusEmpresa.APROBADA } } },
-    ])("HZ-130 con sesión $caso sí sigue aunque todavía no tenga perfil de comunidad (se crea al seguir)", async ({ visitante }) => {
-        mocks.findEmpresa.mockResolvedValue(empresaFixture(EstatusEmpresa.APROBADA, EstadoCuenta.ACTIVA));
-        mocks.getSession.mockResolvedValue({ userId: 50 });
-        mocks.findUsuario.mockResolvedValue({ id: 50, estadoCuenta: EstadoCuenta.ACTIVA, ...visitante });
-
-        const pagina = await abrirPerfil();
-
-        expect(propsDe(pagina, mocks.BotonSeguirEmpresa)).toMatchObject({ puedeSeguir: true, inicialSiguiendo: false });
-        expect(mocks.findSeguimiento).not.toHaveBeenCalled();
-    });
-
-    it("HZ-130 con su perfil de comunidad sabe si ya la seguía", async () => {
+    it("DEC-097 ya no se sigue a la empresa: no se consulta ni se muestra quién la sigue", async () => {
         mocks.findEmpresa.mockResolvedValue(empresaFixture(EstatusEmpresa.APROBADA, EstadoCuenta.ACTIVA));
         mocks.getSession.mockResolvedValue({ userId: 50 });
         mocks.findUsuario.mockResolvedValue({ id: 50, rol: RolUsuario.ESTUDIANTE, estadoCuenta: EstadoCuenta.ACTIVA, estudiante: { id: 2 }, empresa: null });
         mocks.findPerfilVisitante.mockResolvedValue({ id: 77 });
-        mocks.findSeguimiento.mockResolvedValue({ id: 3 });
 
         const pagina = await abrirPerfil();
 
+        expect(mocks.contarSeguimientos).not.toHaveBeenCalled();
+        expect(mocks.findSeguimiento).not.toHaveBeenCalled();
+        expect(contieneTexto(pagina, "Seguir")).toBe(false);
+        expect(contieneTexto(pagina, "seguidores")).toBe(false);
+        // El perfil del visitante solo sirve para marcar sus «me gusta»
         expect(mocks.findPerfilVisitante).toHaveBeenCalledWith({
             where: { OR: [{ estudiante: { usuarioId: 50 } }, { empresa: { usuarioId: 50 } }] }, select: { id: true },
         });
-        expect(propsDe(pagina, mocks.BotonSeguirEmpresa)).toMatchObject({ puedeSeguir: true, inicialSiguiendo: true });
     });
 
     it("HZ-127 sin sesión, un solo acceso «Ver todas las vacantes» al catálogo público, y se comparte el perfil de la empresa", async () => {
@@ -324,7 +299,6 @@ describe("/perfil-publico-empresa/[id]", () => {
 
         expect(mocks.crearPerfil).not.toHaveBeenCalled();
         expect(mocks.contarSeguimientos).not.toHaveBeenCalled();
-        expect(propsDe(pagina, mocks.BotonSeguirEmpresa)).toBeNull();
         expect(propsDe(pagina, mocks.ModalReportar)).toBeNull();
         expect(propsDe(pagina, mocks.ShareButton)).not.toBeNull();
     });
@@ -338,7 +312,6 @@ describe("/perfil-publico-empresa/[id]", () => {
         expect(mocks.findPerfil).not.toHaveBeenCalled();
         expect(mocks.contarSeguimientos).not.toHaveBeenCalled();
         expect(mocks.findPublicaciones).not.toHaveBeenCalled();
-        expect(propsDe(pagina, mocks.BotonSeguirEmpresa)).toBeNull();
         expect(propsDe(pagina, mocks.ModalReportar)).toBeNull();
         expect(propsDe(pagina, mocks.ShareButton)).not.toBeNull();
         vi.unstubAllEnvs();
@@ -456,14 +429,11 @@ describe("/perfil-publico-empresa/[id]", () => {
         expect(propsDe(pagina, mocks.SeccionTestimonios)).toMatchObject({ empresaId: EMPRESA_ID });
     });
 
-    it("RN-GEN-05: seguidores y experiencias compartidas solo cuentan cuentas que se pueden mostrar", async () => {
+    it("RN-GEN-05: las experiencias compartidas solo cuentan cuentas que se pueden mostrar", async () => {
         mocks.findEmpresa.mockResolvedValue(empresaFixture(EstatusEmpresa.APROBADA, EstadoCuenta.ACTIVA));
 
         await abrirPerfil();
 
-        expect(mocks.contarSeguimientos).toHaveBeenCalledWith({
-            where: { seguidoPerfilId: PERFIL_EMPRESA_ID, seguidor: PERFIL_VISIBLE },
-        });
         const { where } = mocks.findExperiencias.mock.calls[0][0];
         expect(where).toMatchObject({ empresaId: EMPRESA_ID, compartidaEnMuro: true, estudiante: { usuario: ESTUDIANTE_VISIBLE.usuario } });
     });
@@ -502,6 +472,14 @@ describe("/perfil-publico-empresa/[id]", () => {
                 where: { estudianteId_vacanteId: { estudianteId: ESTUDIANTE_ID, vacanteId: VACANTE_ID } },
                 select: { estatus: true, motivoResolucion: true, editableHasta: true },
             });
+        });
+
+        it("DEC-097 con una vacante elegida ya no hay botón «Ver vacante seleccionada»: la tarjeta está ahí mismo", async () => {
+            mocks.findPostulacion.mockResolvedValue(null);
+
+            const pagina = await abrirPerfil(VACANTE_ID);
+
+            expect(contieneTexto(pagina, "Ver vacante seleccionada")).toBe(false);
         });
 
         const gracia = (minutos: number) => new Date(Date.now() + minutos * 60_000);
