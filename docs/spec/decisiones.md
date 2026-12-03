@@ -1872,6 +1872,29 @@ decisiones no se borran; si cambian, se agrega una nueva que reemplaza a la ante
   y moderación que no están.
 - **Reglas afectadas:** RN-GEN-01, RN-GEN-05; HZ-69, HZ-106, HZ-130.
 
+### DEC-098 · La presentación se hace con una siembra de demostración, sin correos
+- **Fecha:** 2026-12-03 · **Decidió:** PM · **Estado:** Vigente
+- **Pregunta:** — (la base de producción se reinicia para la presentación y quedaría vacía)
+- **Decisión:** antes de la presentación se siembran datos ficticios y realistas que respetan las reglas del spec:
+  - **Empresas:** unas 20 inventadas, con fotos libres de su giro, en todos los estados de revisión. Dos quedan
+    pendientes para aprobarlas en vivo.
+  - **Vacantes, estudiantes, postulaciones y comunidad:** en estados coherentes con la historia de cada empresa, como
+    los dejaría la app (bitácora, avisos, snapshots, CV).
+  - **Cinco cuentas para exponer:** dos estudiantes, dos empresas y una persona de la escuela.
+  - **El registro con código por correo se muestra en vivo** con correos de verdad del equipo; no se siembra.
+- **Precisiones del lote 14** (implementación, `docs/siembra-demo.md`):
+  - Los correos inventados son de dominios `.invalid` (RFC 2606): no existen, así que nada llega a una persona real.
+  - La siembra no deja correos en la cola y evita lo que dispararía uno en la tarea diaria.
+  - La constancia fiscal sembrada dice que es un documento de demostración.
+  - Crea la universidad y las 8 carreras si faltan; sin ellas nadie puede registrarse en una base nueva.
+  - Va en una sola transacción y solo toca una base remota con `--produccion --confirmar <base>`.
+  - Con `--reemplazar` borra solo lo suyo y siembra de nuevo con fechas al día.
+- **Motivo:** una base vacía no deja ver cómo trabaja Joby. Sembrar por la interfaz tardaría y mandaría correos.
+- **Alternativas descartadas:**
+  - Nombres o logos de empresas reales: se haría pasar por ellas.
+  - Correos con dominios reales inventados: alguno podría existir y recibir avisos.
+- **Reglas afectadas:** ninguna cambia; la siembra las sigue (RN-EMP, RN-VAC, RN-POS, RN-NOT, RN-GEN-05).
+
 Acuerdos registrados por el equipo antes de este spec, en `LINEA_BASE_UX.md` y `LINEA_BASE_EMPRESA.md`
 ("Confirmado por quien solicita la mejora"), más el diseño de cupos de
 `ANALISIS_FLUJO_POSTULACION_CHAT_VACANTES.md`. El PM los confirma, modifica o retira en las sesiones de

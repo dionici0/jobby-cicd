@@ -96,6 +96,8 @@ acreditaciones apagados). `ADMIN_*`, `SEED_*` y `JOBY_TEST_DATABASE_URL` son de 
 - [ ] La empresa publica una vacante, el estudiante se postula y, pasados 5 minutos, la empresa lo ve en candidatos.
 - [ ] La tarea diaria responde: `curl -H "Authorization: Bearer <CRON_SECRET>" https://<dirección>/api/cron/diaria`
       devuelve un resumen en JSON (sin el encabezado, 401).
+- [ ] Con el OK del PM, la siembra de demostración (DEC-098): `npm run demo:sembrar -- --produccion --confirmar <base>`
+      y `npm run demo:verificar` con las mismas opciones. Ver `docs/siembra-demo.md`.
 
 ## 6. Después de la presentación
 
@@ -106,6 +108,7 @@ acreditaciones apagados). `ADMIN_*`, `SEED_*` y `JOBY_TEST_DATABASE_URL` son de 
 - Antes de usuarios reales, dejar la versión gratuita de Gemini (DEC-094): Google puede usar lo que se le manda para
   mejorar sus productos. Pasar a MiniMax o a Gemini de pago.
 - Llevar las imágenes y los PDF a un servicio de archivos («Pendientes» de `tickets.md`).
+- Antes de usuarios reales, quitar la siembra de demostración (`docs/siembra-demo.md`).
 - Dónde se aloja Joby al final (P-GEN-06).
 
 ## Qué hace cada migración
