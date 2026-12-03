@@ -10,4 +10,5 @@
 - [x] 7.0 `npm run demo:verificar`.
 - [x] 8.0 Docs: `docs/siembra-demo.md`, `docs/produccion.md` y DEC-098.
 - [x] 9.0 Validación local: base temporal, Chrome, tsc, lint, vitest y build.
-- [ ] 10.0 Con el OK del PM: sembrar en producción y verificar.
+- [x] 10.0 Con el OK del PM: sembrar en producción y verificar (2026-12-03: `neondb`, `demo:verificar` 192 de 192;
+      las credenciales quedan en `~/.joby-demo/credenciales-neondb.json`).
