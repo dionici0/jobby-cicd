@@ -5,7 +5,7 @@ import MuroClient from "@/components/comunidad/MuroClient";
 import CrearPublicacionModal from "@/components/comunidad/CrearPublicacionModal";
 import CrearPublicacionEstudianteModal from "@/components/comunidad/CrearPublicacionEstudianteModal";
 import Link from "next/link";
-import { Sparkles, Users } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { notFound } from "next/navigation";
 import { estaEncendido, metadatosSiEncendido } from "@/lib/interruptores";
 import EtiquetaBeta, { TEXTO_BETA } from "@/components/comunidad/EtiquetaBeta";
@@ -68,14 +68,6 @@ export default async function ComunidadPage() {
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
                     {esEstudiante && (
                         <>
-                            <Link
-                                href="/comunidad/red"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200 text-xs font-bold rounded-xl transition-colors border border-stone-200 dark:border-stone-700 shadow-xs"
-                            >
-                                <Users className="w-3.5 h-3.5 text-teal-600" />
-                                <span>Mi Red</span>
-                            </Link>
-
                             <Link
                                 href="/comunidad/carrera"
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900 text-teal-800 dark:text-teal-300 text-xs font-bold rounded-xl transition-colors border border-teal-200 dark:border-teal-800 shadow-xs"

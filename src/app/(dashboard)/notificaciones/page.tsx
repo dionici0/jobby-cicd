@@ -34,7 +34,6 @@ export default async function NotificacionesPage({ searchParams }: Props) {
         { tipo: TipoNotificacion.REACCION_PUBLICACION, label: "Reacciones" },
         { tipo: TipoNotificacion.COMENTARIO_PUBLICACION, label: "Comentarios" },
         { tipo: TipoNotificacion.RESPUESTA_COMENTARIO, label: "Respuestas" },
-        { tipo: TipoNotificacion.SOLICITUD_SEGUIMIENTO, label: "Solicitudes" },
         { tipo: TipoNotificacion.COMPARTO_PUBLICACION, label: "Compartidos" },
     ] : [{ tipo: null, label: "Todas" }];
 

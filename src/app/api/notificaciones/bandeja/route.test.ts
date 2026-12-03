@@ -88,7 +88,7 @@ describe("GET /api/notificaciones/bandeja · postulaciones nuevas (RN-NOT-02, RN
 });
 
 describe("GET /api/notificaciones/bandeja · comunidad apagada (RN-GEN-01, PM 2026-11-24)", () => {
-    it("RN-GEN-01 con la comunidad apagada no lista ni cuenta sus avisos; encendida, sí", async () => {
+    it("RN-GEN-01 con la comunidad apagada no lista ni cuenta sus avisos; encendida, sí, salvo las solicitudes de seguimiento (DEC-097)", async () => {
         const deComunidad = { tipo: { notIn: expect.arrayContaining(["REACCION_PUBLICACION", "SOLICITUD_SEGUIMIENTO", "COMPARTO_PUBLICACION"]) } };
         vi.stubEnv("INTERRUPTOR_COMUNIDAD", "");
         await GET();
@@ -101,7 +101,9 @@ describe("GET /api/notificaciones/bandeja · comunidad apagada (RN-GEN-01, PM 20
         vi.mocked(prisma.notificacion.findMany).mockResolvedValue([]);
         vi.stubEnv("INTERRUPTOR_COMUNIDAD", "true");
         await GET();
-        expect(prisma.notificacion.count).toHaveBeenCalledWith({ where: { usuarioId: 1, leidaAt: null } });
+        expect(prisma.notificacion.count).toHaveBeenCalledWith({
+            where: { usuarioId: 1, leidaAt: null, tipo: { notIn: ["SOLICITUD_SEGUIMIENTO", "SOLICITUD_SEGUIMIENTO_ACEPTADA"] } },
+        });
         vi.unstubAllEnvs();
     });
 });
