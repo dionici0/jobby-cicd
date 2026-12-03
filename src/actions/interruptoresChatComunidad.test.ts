@@ -21,18 +21,14 @@ vi.mock("@/lib/session", () => ({ getSession: m.getSession }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn(), unstable_cache: (fn: unknown) => fn }));
 
 import { MENSAJE_FUNCION_APAGADA } from "@/lib/interruptores";
-import * as chatEstudiante from "./chat/chatEstudiante";
 import * as documentos from "./chat/documentos";
 import * as mensajes from "./chat/mensajes";
 import * as solicitudes from "./chat/solicitudes";
 import * as comentarios from "./comunidad/comentarios";
-import * as conexiones from "./comunidad/conexiones";
 import * as gruposCarrera from "./comunidad/gruposCarrera";
 import * as perfil from "./comunidad/perfil";
 import * as publicaciones from "./comunidad/publicaciones";
 import * as publicacionesEstudiante from "./comunidad/publicacionesEstudiante";
-import * as seguimientos from "./comunidad/seguimientos";
-import * as solicitudesSeguimiento from "./comunidad/solicitudesSeguimiento";
 import * as moderacion from "./comunidad/moderacion";
 import * as publicacionTarjeta from "./experiencias/publicacion";
 
@@ -54,19 +50,12 @@ const ACCIONES_CHAT: Record<string, Accion> = {
     responderInvitacionAction: solicitudes.responderInvitacionAction,
     cancelarInvitacionAction: solicitudes.cancelarInvitacionAction,
     obtenerSolicitudesContactoAction: solicitudes.obtenerSolicitudesContactoAction,
-    iniciarChatConexionAction: chatEstudiante.iniciarChatConexionAction,
 };
 const ACCIONES_COMUNIDAD: Record<string, Accion> = {
     crearComentarioAction: comentarios.crearComentarioAction,
     eliminarComentarioAction: comentarios.eliminarComentarioAction,
     obtenerComentariosPublicacionAction: comentarios.obtenerComentariosPublicacionAction,
     obtenerMasRespuestasHiloAction: comentarios.obtenerMasRespuestasHiloAction,
-    solicitarConexionAction: conexiones.solicitarConexionAction,
-    responderSolicitudConexionAction: conexiones.responderSolicitudConexionAction,
-    cancelarSolicitudConexionAction: conexiones.cancelarSolicitudConexionAction,
-    eliminarConexionAction: conexiones.eliminarConexionAction,
-    obtenerConexionesAction: conexiones.obtenerConexionesAction,
-    obtenerSugerenciasConexionesAction: conexiones.obtenerSugerenciasConexionesAction,
     obtenerMiGrupoCarreraAction: gruposCarrera.obtenerMiGrupoCarreraAction,
     publicarEnGrupoCarreraAction: gruposCarrera.publicarEnGrupoCarreraAction,
     obtenerMiPerfilComunidadAction: perfil.obtenerMiPerfilComunidadAction,
@@ -76,14 +65,6 @@ const ACCIONES_COMUNIDAD: Record<string, Accion> = {
     obtenerMuroComunidadAction: publicaciones.obtenerMuroComunidadAction,
     compartirPublicacionAction: publicaciones.compartirPublicacionAction,
     crearPublicacionEstudianteAction: publicacionesEstudiante.crearPublicacionEstudianteAction,
-    establecerSeguimientoAction: seguimientos.establecerSeguimientoAction,
-    establecerBloqueoAction: seguimientos.establecerBloqueoAction,
-    obtenerEstadoRelacionAction: seguimientos.obtenerEstadoRelacionAction,
-    enviarSolicitudSeguimientoAction: solicitudesSeguimiento.enviarSolicitudSeguimientoAction,
-    responderSolicitudSeguimientoAction: solicitudesSeguimiento.responderSolicitudSeguimientoAction,
-    cancelarSolicitudSeguimientoAction: solicitudesSeguimiento.cancelarSolicitudSeguimientoAction,
-    obtenerSolicitudesSeguimientoRecibidasAction: solicitudesSeguimiento.obtenerSolicitudesSeguimientoRecibidasAction,
-    obtenerEstadoRelacionCompletoAction: solicitudesSeguimiento.obtenerEstadoRelacionCompletoAction,
     publicarTarjetaLogroAction: publicacionTarjeta.publicarTarjetaLogroAction,
 };
 
@@ -132,14 +113,6 @@ describe("acciones con su interruptor apagado (RN-GEN-01)", () => {
         m.getUsuarioAutenticado.mockResolvedValue(null);
         expect(await publicacionTarjeta.retirarTarjetaLogroAction({ experienciaId: 1 })).not.toEqual({ success: false, error: MENSAJE_FUNCION_APAGADA });
         expect(m.getUsuarioAutenticado).toHaveBeenCalled();
-    });
-
-    it("abrir un chat desde una conexión pide los dos: con la comunidad apagada también se niega", async () => {
-        vi.stubEnv("INTERRUPTOR_CHAT", "true");
-        vi.stubEnv("INTERRUPTOR_COMUNIDAD", "");
-        expect(await chatEstudiante.iniciarChatConexionAction({ conexionPerfilId: 1 }))
-            .toEqual({ success: false, error: MENSAJE_FUNCION_APAGADA });
-        esperarSinSesionNiBase();
     });
 
     it("con la comunidad apagada no se reporta contenido; un testimonio depende de su propio interruptor", async () => {

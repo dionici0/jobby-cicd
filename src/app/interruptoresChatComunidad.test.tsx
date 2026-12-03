@@ -32,11 +32,9 @@ import MensajesEmpresa from "./empresa/(dashboard)/mensajes/page";
 import ChatMovil from "./(mobile)/m/(protected)/chat/page";
 import ConversacionMovil from "./(mobile)/m/(protected)/chat/[conversacionId]/page";
 import ComunidadEstudiante from "./(dashboard)/comunidad/page";
-import RedEstudiante from "./(dashboard)/comunidad/red/page";
 import CarreraEstudiante from "./(dashboard)/comunidad/carrera/page";
 import ComunidadEmpresa from "./empresa/(dashboard)/comunidad/page";
 import ComunidadMovil from "./(mobile)/m/(protected)/comunidad/page";
-import RedMovil from "./(mobile)/m/(protected)/comunidad/red/page";
 import CarreraMovil from "./(mobile)/m/(protected)/comunidad/carrera/page";
 import { GET as streamChat } from "./api/chat/stream/route";
 import { GET as descargarDocumento } from "./api/chat/documentos/[id]/descargar/route";
@@ -49,8 +47,8 @@ const PAGINAS_CHAT: [string, Pagina][] = [
     ["/m/chat", ChatMovil], ["/m/chat/[conversacionId]", ConversacionMovil],
 ];
 const PAGINAS_COMUNIDAD: [string, Pagina][] = [
-    ["/comunidad", ComunidadEstudiante], ["/comunidad/red", RedEstudiante], ["/comunidad/carrera", CarreraEstudiante],
-    ["/empresa/comunidad", ComunidadEmpresa], ["/m/comunidad", ComunidadMovil], ["/m/comunidad/red", RedMovil],
+    ["/comunidad", ComunidadEstudiante], ["/comunidad/carrera", CarreraEstudiante],
+    ["/empresa/comunidad", ComunidadEmpresa], ["/m/comunidad", ComunidadMovil],
     ["/m/comunidad/carrera", CarreraMovil],
 ];
 

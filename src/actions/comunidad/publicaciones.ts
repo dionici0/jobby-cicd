@@ -379,7 +379,6 @@ function autorEstudianteDelMuro(estudiante: AutorEstudianteLeido | null | undefi
  * Consulta el muro comunitario paginado por cursor aplicando la política común de lectura y exclusión de bloqueos.
  */
 export async function obtenerMuroComunidadAction(input?: {
-    filtro?: "TODO" | "SIGUIENDO" | "EMPRESAS";
     cursor?: number;
     limite?: number;
 }) {
@@ -387,11 +386,9 @@ export async function obtenerMuroComunidadAction(input?: {
     try {
         const usuario = await getUsuarioAutenticado();
         const limite = input?.limite || 10;
-        const filtro = input?.filtro || "TODO";
 
         let miPerfilId: number | null = null;
         let perfilesBloqueadosIds: number[] = [];
-        let perfilesSeguidosIds: number[] = [];
 
         if (usuario) {
             const resolved = await obtenerOCrearPerfilComunidad(usuario);
@@ -412,13 +409,6 @@ export async function obtenerMuroComunidadAction(input?: {
                     b.bloqueadorPerfilId === miPerfilId ? b.bloqueadoPerfilId : b.bloqueadorPerfilId
                 );
 
-                if (filtro === "SIGUIENDO") {
-                    const seguimientos = await prisma.seguimiento.findMany({
-                        where: { seguidorPerfilId: miPerfilId },
-                        select: { seguidoPerfilId: true }
-                    });
-                    perfilesSeguidosIds = seguimientos.map(s => s.seguidoPerfilId);
-                }
             }
         }
 
@@ -445,15 +435,7 @@ export async function obtenerMuroComunidadAction(input?: {
             whereClause.audiencia = "PUBLICA";
         }
 
-        // Aplicar filtro de pestaña
-        if (filtro === "SIGUIENDO") {
-            if (perfilesSeguidosIds.length === 0) {
-                return { publicaciones: [], siguienteCursor: null };
-            }
-            whereClause.autorPerfilId = { in: perfilesSeguidosIds };
-        }
-        // «Empresas»: solo lo que publican las empresas (antes mostraba todo)
-        if (filtro === "EMPRESAS") whereClause.empresaId = { not: null };
+        // DEC-097: un solo muro general, sin pestañas «Siguiendo» ni «Empresas»
 
         const publicaciones = await prisma.publicacion.findMany({
             where: whereClause,

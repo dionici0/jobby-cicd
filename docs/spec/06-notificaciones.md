@@ -67,7 +67,7 @@ Los avisos nunca se borran, salvo al borrar al usuario.
 | Vacante pausada o vencida | Postulantes | ⬜ | ⬜ |
 | Empresa suspendida o devuelta a correcciones | Sus postulantes | ⬜ | ⬜ |
 | Mensaje de chat | Otro participante | Solo aviso en tiempo real | Directo, **uno por mensaje** si no lo leyó en el último minuto (`chat/mensajes.ts:203-249`, HZ-70) |
-| Comunidad (reacción, comentario, respuesta, compartido, seguimiento) | Autor | ✅ (la empresa, en su campana desde KAN-43) | ⬜ |
+| Comunidad (reacción, comentario, respuesta, compartido) | Autor | ✅ (la empresa, en su campana desde KAN-43). Las solicitudes de seguimiento se quitaron (DEC-097): las guardadas no se muestran | ⬜ |
 | Experiencias (recordatorio de acreditación, insignia) | Empresa / estudiante | ✅ | — Se quitaron (PM, 2026-11-22, KAN-43) |
 | Recordatorio de candidatos sin respuesta (días 15 y 27) | Empresa | ✅ (KAN-43) | Cola |
 | Consulta del Centro de ayuda | Admins activos | ✅ Con enlace a la consulta en la bandeja (KAN-44) | Cola, las primeras 20 del día (KAN-44, DEC-066) |

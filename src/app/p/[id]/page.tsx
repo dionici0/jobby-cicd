@@ -5,15 +5,12 @@ import { leerEnlacePerfilPublico, urlCvPublico } from "@/lib/perfilPublico/enlac
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { getSession } from "@/lib/session";
 import {
-    PERFIL_VISIBLE,
     SELECT_VISIBILIDAD_EMPRESA,
     SELECT_VISIBILIDAD_ESTUDIANTE,
     USUARIO_NO_DISPONIBLE,
     empresaVisible,
     estudianteVisible,
 } from "@/lib/cuentas/visibilidad";
-import { obtenerEstadoRelacionCompletoAction } from "@/actions/comunidad/solicitudesSeguimiento";
-import BotonSeguirEstudiante from "@/components/comunidad/BotonSeguirEstudiante";
 import PublicacionCard from "@/components/comunidad/PublicacionCard";
 import {
     FileText,
@@ -112,7 +109,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
         );
     }
 
-    // Con la comunidad apagada (RN-GEN-01) no se consulta nada suyo: sin seguir, contadores ni publicaciones
+    // Con la comunidad apagada (RN-GEN-01) no se consulta nada suyo: sin publicaciones
     const comunidadDisponible = estaEncendido("comunidad");
     const perfilComunidad = comunidadDisponible
         ? await prisma.perfilComunidad.findUnique({
@@ -122,14 +119,9 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
         : null;
 
     const esDueno = visitante?.estudiante?.id === estudiante.id;
-    let estadoRelacion: Awaited<ReturnType<typeof obtenerEstadoRelacionCompletoAction>> | null = null;
-
-    if (visitante && perfilComunidad && !esDueno) {
-        estadoRelacion = await obtenerEstadoRelacionCompletoAction(perfilComunidad.id);
-    }
-
-    const siguiendo = estadoRelacion?.siguiendo ?? false;
-    const audienciasPermitidas = siguiendo
+    // DEC-097: sin seguir ni solicitudes. Como en el muro, quien tiene sesión ve también lo de «Comunidad Joby»; sin
+    // sesión, solo lo público
+    const audienciasPermitidas = visitante
         ? ["PUBLICA", "COMUNIDAD_JOBY"]
         : ["PUBLICA"];
 
@@ -148,8 +140,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
         : null;
     const visitantePerfilId = visitantePerfil?.id ?? null;
 
-    const [publicacionesRaw, conteoSeguidores, conteoSeguidos] = !perfilComunidad ? [[], 0, 0] as const : await Promise.all([
-        prisma.publicacion.findMany({
+    const publicacionesRaw = !perfilComunidad ? [] : await prisma.publicacion.findMany({
             where: {
                 autorPerfilId: perfilComunidad?.id ?? -1,
                 activa: true,
@@ -179,15 +170,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                     ? { where: { perfilId: visitantePerfilId }, select: { id: true } }
                     : false,
             },
-        }),
-        // RN-GEN-05: solo cuentan seguidores y seguidos que se pueden mostrar.
-        prisma.seguimiento.count({
-            where: { seguidoPerfilId: perfilComunidad?.id ?? -1, seguidor: PERFIL_VISIBLE },
-        }),
-        prisma.seguimiento.count({
-            where: { seguidorPerfilId: perfilComunidad?.id ?? -1, seguido: PERFIL_VISIBLE },
-        }),
-    ]);
+        });
 
     const publicacionesParaCard = publicacionesRaw.map(p => ({
         id: p.id,
@@ -277,31 +260,9 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                             ))}
                         </div>
 
-                        {!esDueno && perfilComunidad && visitante && estadoRelacion && (
-                            <div className="pt-3 flex justify-center md:justify-start">
-                                <BotonSeguirEstudiante
-                                    destinoPerfilId={perfilComunidad.id}
-                                    siguiendoInicial={estadoRelacion.siguiendo}
-                                    solicitudEnviadaInicial={estadoRelacion.solicitudEnviada}
-                                    solicitudRecibidaInicial={estadoRelacion.solicitudRecibida}
-                                    solicitudIdInicial={estadoRelacion.solicitudId ?? null}
-                                    conteoSeguidoresInicial={conteoSeguidores}
-                                    nombrePersona={`${estudiante.nombre} ${estudiante.apellidoPaterno}`}
-                                />
-                            </div>
-                        )}
-
                         {!visitante && perfilComunidad && (
                             <div className="pt-3 text-xs text-slate-500 font-semibold">
-                                Inicia sesión en Joby para enviar una solicitud de seguimiento y ver sus próximas publicaciones.
-                            </div>
-                        )}
-
-                        {perfilComunidad && (
-                            <div className="flex items-center gap-4 text-xs text-slate-500 font-bold pt-2">
-                                <span>{conteoSeguidores} {conteoSeguidores === 1 ? "seguidor" : "seguidores"}</span>
-                                <span>·</span>
-                                <span>{conteoSeguidos} siguiendo</span>
+                                Inicia sesión en Joby para ver también sus publicaciones de la comunidad.
                             </div>
                         )}
                     </div>
@@ -501,7 +462,7 @@ export default async function PublicProfilePage({ params }: PublicProfileProps) 
                         <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center gap-2 px-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-teal-500" />
                             Publicaciones recientes
-                            {!siguiendo && (
+                            {!visitante && (
                                 <span className="text-slate-400 normal-case font-bold tracking-normal">
                                     (Solo contenido público)
                                 </span>

@@ -120,18 +120,12 @@ describe("obtenerMuroComunidadAction", () => {
         expect(JSON.stringify(logro)).not.toContain("logo.test");
     });
 
-    it("HZ-69 la pestaña «Empresas» pide solo lo que publican las empresas", async () => {
-        await obtenerMuroComunidadAction({ filtro: "EMPRESAS" });
-
-        const { where } = vi.mocked(prisma.publicacion.findMany).mock.calls[0][0]!;
-        expect(where).toMatchObject({ empresaId: { not: null } });
-    });
-
-    it("HZ-69 «Todas» no filtra por autor", async () => {
-        await obtenerMuroComunidadAction({ filtro: "TODO" });
+    it("DEC-097 el muro es uno solo: no filtra por empresa ni consulta a quién sigue", async () => {
+        await obtenerMuroComunidadAction();
 
         const { where } = vi.mocked(prisma.publicacion.findMany).mock.calls[0][0]!;
         expect(where).not.toHaveProperty("empresaId");
+        expect(prisma.seguimiento.findMany).not.toHaveBeenCalled();
     });
 
     it.each([

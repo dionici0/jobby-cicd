@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Users, GraduationCap } from "lucide-react";
+import { GraduationCap } from "lucide-react";
 import { getUsuarioAutenticado } from "@/lib/auth/requireUser";
 import { obtenerMuroComunidadAction } from "@/actions/comunidad/publicaciones";
 import { obtenerMiPerfilComunidadAction } from "@/actions/comunidad/perfil";
@@ -35,24 +35,14 @@ export default async function MobileComunidadPage() {
             <MobileHeader
                 title="Comunidad"
                 right={
-                    <>
-                        <Link
-                            href="/m/comunidad/carrera"
-                            aria-label="Mi carrera"
-                            title="Mi carrera"
-                            className="m-press m-no-tap-highlight w-10 h-10 rounded-full inline-flex items-center justify-center text-foreground hover:bg-secondary/60 transition-colors"
-                        >
-                            <GraduationCap className="w-5 h-5" />
-                        </Link>
-                        <Link
-                            href="/m/comunidad/red"
-                            aria-label="Mi red estudiantil"
-                            title="Mi red"
-                            className="m-press m-no-tap-highlight w-10 h-10 rounded-full inline-flex items-center justify-center text-foreground hover:bg-secondary/60 transition-colors"
-                        >
-                            <Users className="w-5 h-5" />
-                        </Link>
-                    </>
+                    <Link
+                        href="/m/comunidad/carrera"
+                        aria-label="Mi carrera"
+                        title="Mi carrera"
+                        className="m-press m-no-tap-highlight w-10 h-10 rounded-full inline-flex items-center justify-center text-foreground hover:bg-secondary/60 transition-colors"
+                    >
+                        <GraduationCap className="w-5 h-5" />
+                    </Link>
                 }
             />
 

@@ -2,13 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi, afterEach } from "vitest";
 import { EstadoCuenta } from "@prisma/client";
-import { PERFIL_VISIBLE } from "@/lib/cuentas/visibilidad";
 import { enlacePerfilPublico } from "@/lib/perfilPublico/enlace";
 
 const mocks = vi.hoisted(() => ({
     getSession: vi.fn(),
     getUsuarioAutenticado: vi.fn(),
-    estadoRelacion: vi.fn(),
     findEstudiante: vi.fn(),
     findPerfil: vi.fn(),
     findPerfilVisitante: vi.fn(),
@@ -19,9 +17,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/session", () => ({ getSession: mocks.getSession }));
 vi.mock("@/lib/auth/requireUser", () => ({ getUsuarioAutenticado: mocks.getUsuarioAutenticado }));
-vi.mock("@/actions/comunidad/solicitudesSeguimiento", () => ({
-    obtenerEstadoRelacionCompletoAction: mocks.estadoRelacion,
-}));
 vi.mock("@/lib/prisma", () => ({
     prisma: {
         estudiante: { findUnique: mocks.findEstudiante },
@@ -31,7 +26,6 @@ vi.mock("@/lib/prisma", () => ({
     },
 }));
 vi.mock("next/navigation", () => ({ notFound: (): never => { throw new Error("NOT_FOUND"); } }));
-vi.mock("@/components/comunidad/BotonSeguirEstudiante", () => ({ default: () => null }));
 vi.mock("@/components/comunidad/PublicacionCard", () => ({ default: (props: unknown) => { mocks.tarjeta(props); return null; } }));
 
 import PublicProfilePage, { metadata } from "./page";
@@ -128,18 +122,25 @@ describe("/p/[id] (perfil público del estudiante)", () => {
         expect(html).toContain("Ana");
     });
 
-    it("RN-GEN-05: seguidores y seguidos solo cuentan perfiles que se pueden mostrar", async () => {
+    it("DEC-097 sin seguidores, «siguiendo» ni solicitudes; sin sesión solo ve lo público", async () => {
         mocks.findEstudiante.mockResolvedValue(estudianteFixture(EstadoCuenta.ACTIVA));
 
         const html = await abrirPerfil();
 
         expect(html).toContain("Ana");
-        expect(mocks.contarSeguimientos).toHaveBeenCalledWith({
-            where: { seguidoPerfilId: PERFIL_ID, seguidor: PERFIL_VISIBLE },
-        });
-        expect(mocks.contarSeguimientos).toHaveBeenCalledWith({
-            where: { seguidorPerfilId: PERFIL_ID, seguido: PERFIL_VISIBLE },
-        });
+        expect(html).not.toContain("seguidores");
+        expect(html).not.toContain("solicitud de seguimiento");
+        expect(mocks.contarSeguimientos).not.toHaveBeenCalled();
+        expect(mocks.findPublicaciones.mock.calls[0][0].where).toMatchObject({ audiencia: { in: ["PUBLICA"] } });
+    });
+
+    it("DEC-097 con sesión ve también sus publicaciones de «Comunidad Joby», como en el muro", async () => {
+        mocks.findEstudiante.mockResolvedValue(estudianteFixture(EstadoCuenta.ACTIVA));
+        mocks.getUsuarioAutenticado.mockResolvedValue({ id: 90, estudiante: { id: 99 }, empresa: null });
+
+        await abrirPerfil();
+
+        expect(mocks.findPublicaciones.mock.calls[0][0].where).toMatchObject({ audiencia: { in: ["PUBLICA", "COMUNIDAD_JOBY"] } });
     });
 
     it("RN-GEN-01 con la comunidad apagada no consulta su perfil, seguidores ni publicaciones, y no los muestra", async () => {

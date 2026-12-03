@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { InfiniteData } from "@tanstack/react-query";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { Sparkles, Building2, Users, RefreshCw, Loader2, MessageSquareOff } from "lucide-react";
+import { RefreshCw, Loader2, MessageSquareOff } from "lucide-react";
 import PublicacionCard from "./PublicacionCard";
 import { obtenerMuroComunidadAction } from "@/actions/comunidad/publicaciones";
 import { CLAVE_MURO } from "./claveMuro";
@@ -42,21 +42,17 @@ interface PublicacionItem {
     esMio: boolean;
 }
 
-type Filtro = "TODO" | "SIGUIENDO" | "EMPRESAS";
-
 interface MuroClientProps {
     publicacionesIniciales: PublicacionItem[];
     siguienteCursorInicial: number | null;
-    filtroInicial?: Filtro;
 }
 
 const PAGE_SIZE = 10;
 
 type PaginaMuro = { publicaciones: PublicacionItem[]; siguienteCursor: number | null };
 
-async function fetchMuroPage(args: { filtro: Filtro; cursor?: number | null }): Promise<PaginaMuro> {
+async function fetchMuroPage(args: { cursor?: number | null }): Promise<PaginaMuro> {
     const res = await obtenerMuroComunidadAction({
-        filtro: args.filtro,
         cursor: args.cursor ?? undefined,
         limite: PAGE_SIZE,
     });
@@ -69,37 +65,28 @@ async function fetchMuroPage(args: { filtro: Filtro; cursor?: number | null }): 
     };
 }
 
+/** DEC-097: un solo muro general con todas las publicaciones, sin pestañas «Siguiendo» ni «Empresas». */
 export default function MuroClient({
     publicacionesIniciales,
     siguienteCursorInicial,
-    filtroInicial = "TODO",
 }: MuroClientProps) {
-    const [filtro, setFiltro] = useState<Filtro>(filtroInicial);
     // Cuándo llegaron los datos del servidor: si la caché se borra y se vuelven a usar, ya cuentan como viejos y se piden
     const [montadoEn] = useState(() => Date.now());
     const queryClient = useQueryClient();
-    const QUERY_KEY = [CLAVE_MURO, filtro] as const;
+    const QUERY_KEY = [CLAVE_MURO] as const;
 
     // La primera página ya viene de la página del servidor: se muestra sin volver a pedirla. Al publicar, el modal
     // invalida CLAVE_MURO y el muro se vuelve a pedir con la publicación nueva.
     const query = useInfiniteQuery({
         queryKey: QUERY_KEY,
-        queryFn: ({ pageParam }) => fetchMuroPage({ filtro, cursor: pageParam }),
+        queryFn: ({ pageParam }) => fetchMuroPage({ cursor: pageParam }),
         initialPageParam: null as number | null,
         getNextPageParam: (lastPage) => lastPage.siguienteCursor,
-        initialData: filtro === filtroInicial
-            ? { pages: [{ publicaciones: publicacionesIniciales, siguienteCursor: siguienteCursorInicial }], pageParams: [null] }
-            : undefined,
+        initialData: { pages: [{ publicaciones: publicacionesIniciales, siguienteCursor: siguienteCursorInicial }], pageParams: [null] },
         initialDataUpdatedAt: montadoEn,
         staleTime: 15_000,
     });
 
-    const cambiarFiltro = (nuevoFiltro: Filtro) => {
-        if (nuevoFiltro === filtro) return;
-        setFiltro(nuevoFiltro);
-    };
-
-    // Se quita de todas las pestañas del muro, no solo de la abierta
     const handlePublicacionRetirada = (id: number) => {
         queryClient.setQueriesData<InfiniteData<PaginaMuro>>({ queryKey: [CLAVE_MURO] }, (oldData) => {
             if (!oldData) return oldData;
@@ -121,47 +108,6 @@ export default function MuroClient({
 
     return (
         <div className="space-y-6">
-            <div className="flex items-center gap-1.5 p-1 bg-stone-100 dark:bg-stone-800/80 rounded-2xl max-w-fit">
-                <button
-                    type="button"
-                    onClick={() => cambiarFiltro("TODO")}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                        filtro === "TODO"
-                            ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-sm"
-                            : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
-                    }`}
-                >
-                    <Sparkles className="w-4 h-4 text-teal-600" />
-                    <span>Todas</span>
-                </button>
-
-                <button
-                    type="button"
-                    onClick={() => cambiarFiltro("SIGUIENDO")}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                        filtro === "SIGUIENDO"
-                            ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-sm"
-                            : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
-                    }`}
-                >
-                    <Users className="w-4 h-4 text-teal-600" />
-                    <span>Siguiendo</span>
-                </button>
-
-                <button
-                    type="button"
-                    onClick={() => cambiarFiltro("EMPRESAS")}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                        filtro === "EMPRESAS"
-                            ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-sm"
-                            : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
-                    }`}
-                >
-                    <Building2 className="w-4 h-4 text-teal-600" />
-                    <span>Empresas</span>
-                </button>
-            </div>
-
             {errorAlCargar ? (
                 <div role="alert" className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl p-8 text-center max-w-md mx-auto space-y-3">
                     <p className="text-sm text-stone-700 dark:text-stone-300">No se pudieron cargar las publicaciones.</p>
@@ -185,14 +131,10 @@ export default function MuroClient({
                         <MessageSquareOff className="w-6 h-6" />
                     </div>
                     <h3 className="font-semibold text-stone-900 dark:text-stone-100 text-base">
-                        {filtro === "SIGUIENDO"
-                            ? "Aún no sigues a ninguna empresa"
-                            : "No hay publicaciones en este momento"}
+                        No hay publicaciones en este momento
                     </h3>
                     <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
-                        {filtro === "SIGUIENDO"
-                            ? "Explora el catálogo de empresas validadas y pulsa «Seguir» para ver sus noticias y convocatorias en esta pestaña."
-                            : "Las empresas colaboradoras compartirán aquí convocatorias de prácticas, vacantes y novedades profesionales."}
+                        Aquí aparecen las publicaciones de estudiantes y empresas de la comunidad.
                     </p>
                 </div>
             ) : (

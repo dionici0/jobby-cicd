@@ -1847,6 +1847,31 @@ decisiones no se borran; si cambian, se agrega una nueva que reemplaza a la ante
   - el contador de comentarios no baja al ocultar un comentario.
 - **Reglas afectadas:** RN-GEN-01, RN-NOT-05, RN-ADM-03, RN-ADM-07, RN-CTA-11; HZ-26, HZ-69, HZ-136 a HZ-139.
 
+### DEC-097 · La comunidad es un muro general: sin seguir, solicitudes ni conexiones
+- **Fecha:** 2026-12-02 · **Decidió:** PM · **Estado:** Vigente (precisa DEC-096)
+- **Pregunta:** — (un compañero mandó una «solicitud de amistad» en la beta; esa función no estaba prevista)
+- **Decisión:** la comunidad son las publicaciones de todos, en un solo muro. Se quita:
+  - **Seguir y las solicitudes:**
+    - «Enviar solicitud», «Pendiente» y «Quiere seguirte» en el perfil público del estudiante (`/p`);
+    - «Seguir» en el de la empresa;
+    - los contadores de seguidores y «siguiendo».
+  - **Conexiones («Mi Red»):** el botón de la web, el ícono de la app y sus páginas, que ahora responden «no
+    encontrado». Se va también el chat entre estudiantes por conexión, que dependía de ellas (el chat sigue apagado).
+  - **«Bloquear»:** existía en el servidor, pero ninguna pantalla lo usaba (HZ-69).
+  - **Las pestañas del muro «Siguiendo» y «Empresas»:** queda una sola lista, igual en la web del estudiante, en la de
+    la empresa y en la app.
+  - **Los avisos de solicitudes de seguimiento:** los ya guardados no se muestran ni se cuentan, y el historial ya no
+    tiene el filtro «Solicitudes».
+  - **El botón «Ver vacante seleccionada»** del perfil de la empresa: solo bajaba a la tarjeta, que ya está ahí.
+- **Se queda:** publicar, comentar, «me gusta», compartir, reportar, «Mi carrera» y la moderación del admin (DEC-096).
+- **Perfil público del estudiante:** quien tiene sesión ve también sus publicaciones de «Comunidad Joby», como en el
+  muro; sin sesión, solo las públicas. Antes eso dependía de seguirlo.
+- **Base de datos:** no se toca y no hay migración. Las tablas de seguimientos, solicitudes, conexiones y bloqueos
+  quedan sin usarse; los bloqueos guardados siguen ocultando lo que ocultaban.
+- **Motivo:** la beta debe mostrar solo lo que se definió (DEC-058). Una red social entre estudiantes necesita reglas
+  y moderación que no están.
+- **Reglas afectadas:** RN-GEN-01, RN-GEN-05; HZ-69, HZ-106, HZ-130.
+
 Acuerdos registrados por el equipo antes de este spec, en `LINEA_BASE_UX.md` y `LINEA_BASE_EMPRESA.md`
 ("Confirmado por quien solicita la mejora"), más el diseño de cupos de
 `ANALISIS_FLUJO_POSTULACION_CHAT_VACANTES.md`. El PM los confirma, modifica o retira en las sesiones de
