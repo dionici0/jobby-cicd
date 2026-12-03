@@ -12,6 +12,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 import { GET as getCodigo } from "./code/route";
 import { GET as getPoll } from "./poll/route";
+import { leerEnlacePerfilPublico } from "@/lib/perfilPublico/enlace";
 
 function crearPoll(code = "123456") {
     return new Request(`https://example.test/api/smartwatch/poll?code=${code}`);
@@ -67,5 +68,23 @@ describe("APIs del reloj con su interruptor", () => {
         expect(respuesta.status).toBe(404);
         await expect(respuesta.json()).resolves.toEqual({ error: "Código inválido o no existe" });
         expect(prismaMock.deviceLinkCode.findUnique).toHaveBeenCalledWith({ where: { codigo: "123456" } });
+    });
+
+    it("RN-GEN-03 el QR del reloj vinculado abre el perfil público firmado (/p/<enlace>), no la ruta anterior", async () => {
+        vi.stubEnv("INTERRUPTOR_RELOJ", "true");
+        vi.stubEnv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef");
+        vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://joby.example");
+        prismaMock.deviceLinkCode.findUnique.mockResolvedValue({ status: "VINCULADO", usuarioId: 7, expiresAt: new Date() });
+        prismaMock.estudiante.findUnique.mockResolvedValue({ id: 42 });
+
+        const respuesta = await getPoll(crearPoll());
+
+        expect(respuesta.status).toBe(200);
+        const { linked, qr_url } = await respuesta.json();
+        expect(linked).toBe(true);
+        const url = new URL(qr_url);
+        expect(url.origin).toBe("https://joby.example");
+        expect(url.pathname).toMatch(/^\/p\/[^/]+$/);
+        expect(leerEnlacePerfilPublico(url.pathname.slice(3))).toBe(42);
     });
 });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { encodeId } from "@/lib/utils/hash";
+import { urlPerfilPublico } from "@/lib/perfilPublico/enlace";
+import { urlDeLaApp } from "@/lib/urlApp";
 import { estaEncendido, responderFuncionApagada } from "@/lib/interruptores";
 
 export async function GET(request: Request) {
@@ -32,8 +33,8 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: "El usuario no es un estudiante" }, { status: 403 });
       }
 
-      const baseUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://jobychetumal.online");
-      const qr_url = `${baseUrl}/perfil-publico-estudiante/${encodeId(estudiante.id)}`;
+      // El mismo enlace firmado que comparte el estudiante (RN-GEN-03): la ruta anterior ya no existe y daba 404
+      const qr_url = `${urlDeLaApp(new URL(request.url).origin)}${urlPerfilPublico(estudiante.id)}`;
 
       return NextResponse.json({ linked: true, qr_url });
     }
