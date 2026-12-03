@@ -50,5 +50,9 @@ correo se muestra en vivo con correos del equipo.
   `--reemplazar` dejaba la cola de correos de las cuentas sembradas; ya la borra.
 - Segunda vuelta: rechazar y reabrir una empresa, cerrar una vacante con candidatos (solo los pendientes reciben
   respuesta), vincular y desvincular el reloj, y la experiencia y el CV en PDF sin IA. El QR del reloj abría
-  `/perfil-publico-estudiante/…`, una ruta que ya no existe (404); ahora usa el enlace firmado `/p/…` (RN-GEN-03). El CV
-  con IA no se probó: no hay clave de Gemini ni de MiniMax.
+  `/perfil-publico-estudiante/…`, una ruta que ya no existe (404); ahora usa el enlace firmado `/p/…` (RN-GEN-03).
+- CV con IA en local, con una clave de Gemini (`IA_PROVEEDOR=gemini`): el asistente sugirió una mejor descripción de
+  la experiencia, se aplicó al CV y salió en el PDF; «Importar datos desde CV» leyó resumen, habilidades, experiencia
+  y educación del PDF y los guardó. Las dos llamadas quedaron en `AIUsageLog`. Ese día `gemini-flash-latest` respondió
+  503 (saturado) en 6 de 6 intentos y `gemini-flash-lite-latest` en 2 de 6, así que producción usa
+  `GEMINI_MODELO=gemini-flash-lite-latest`.
