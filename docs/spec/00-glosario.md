@@ -97,7 +97,7 @@ sin usarse (DEC-001). Se conserva aquí como documentación.
 
 ## Fuera del núcleo (extras)
 
-Comunidad (publicaciones, comentarios, seguimientos, conexiones, grupos por carrera), chat con
+Comunidad (muro general, comentarios, «me gusta» y grupos por carrera; sin seguir ni conexiones, DEC-097), chat con
 documentos, experiencias acreditadas e insignias, testimonios de empresa, app móvil (`/m`,
 `/api/v1`), reloj/smartwatch, CV con IA, suscripciones. Decidido (DEC-058): activas el perfil público,
 el generador de CV, la app móvil, la pantalla TV y el CV con IA; se congelan el reloj y las

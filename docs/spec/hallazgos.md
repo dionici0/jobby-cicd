@@ -85,7 +85,7 @@ hallazgos (DEC-077): el ticket de cada hallazgo está en [`tickets.md`](tickets.
 | HZ-66 | ⚪ Bajo | 0 | POS | Con una postulación cancelada, la vacante muestra "Solicitud Enviada con Éxito" | ✅ DEC-038 | KAN-54 ✅ |
 | HZ-67 | ⚪ Bajo | 0 | POS | "Mensaje de la empresa" muestra textos del sistema y del estudiante | ✅ DEC-031 | KAN-42 ✅ |
 | HZ-68 | 🟠 Alto | 0 | ADM/NOT | Las consultas del Centro de ayuda no le llegan a nadie | ✅ DEC-056 (límite: precisión del 2026-11-23) | KAN-44 ✅ |
-| HZ-69 | ⚪ Bajo | 2 | GEN | Controles de comunidad que no hacen lo que dicen | DEC-049 · DEC-058 (se define después) | ✅ en parte 2026-11-29, sin ticket (falta «Bloquear») |
+| HZ-69 | ⚪ Bajo | 2 | GEN | Controles de comunidad que no hacen lo que dicen | DEC-049 · DEC-058 · ✅ DEC-097 | ✅ 2026-12-02: «Bloquear» se quitó (DEC-097) |
 | HZ-70 | 🟠 Alto | 2 | NOT | Cada mensaje de chat manda un correo, sin límite | P-GEN-05 (chat por definir) · DEC-066 (ZeptoMail) | — |
 | HZ-71 | 🟠 Alto | 0 | NOT | Los correos insertan textos de usuarios sin escapar HTML | — | KAN-29 ✅ |
 | HZ-72 | 🟡 Medio | 3-4 | NOT | La empresa y el admin no tienen campana | ✅ DEC-053, DEC-055 | KAN-43 ✅ |
@@ -122,7 +122,7 @@ hallazgos (DEC-077): el ticket de cada hallazgo está en [`tickets.md`](tickets.
 | HZ-103 | ⚪ Bajo | 3-4 | POS | El CV que genera Joby lleva el correo del estudiante, así que la empresa lo ve antes de seleccionarlo | ✅ DEC-037 (precisión 2026-11-12) | KAN-42 ✅ |
 | HZ-104 | 🟡 Medio | 0 | GEN | Un interbloqueo en una escritura de Prisma no se reintenta, y cerrar una vacante puede cruzarse con la baja o la desactivación de un candidato | — | ✅ 2026-11-30, sin ticket (se reintenta) |
 | HZ-105 | ⚪ Bajo | latente | EMP/ADM | Si algún día se borra una empresa, su bitácora y su cola conservarían los correos y nombres de sus responsables | — | ⏸️ 2026-11-30: aplica cuando exista la baja de empresas (anotado en RN-CTA-13) |
-| HZ-106 | ⚪ Bajo | 2 | GEN | El aviso de una solicitud de seguimiento enlaza a un perfil que no existe | — (comunidad, DEC-058) | ✅ en parte 2026-11-29, sin ticket |
+| HZ-106 | ⚪ Bajo | 2 | GEN | El aviso de una solicitud de seguimiento enlaza a un perfil que no existe | ✅ DEC-097 | ⚫ Retirado 2026-12-02: ya no hay solicitudes (DEC-097) |
 | HZ-107 | ⚪ Bajo | 0 | GEN | En `/p`, una experiencia en una empresa de Joby dice «Empresa externa» | — | KAN-39 ✅ |
 | HZ-108 | 🟡 Medio | 2 | GEN | Se puede publicar en el muro una experiencia sin confirmar o rechazada | — (comunidad, DEC-058) | — |
 | HZ-109 | ⚪ Bajo | 2 | GEN | El interruptor de comunidad de la app borra la presentación y las propuestas | — (comunidad, DEC-058) | ✅ 2026-11-29, sin ticket |
@@ -146,7 +146,7 @@ hallazgos (DEC-077): el ticket de cada hallazgo está en [`tickets.md`](tickets.
 | HZ-127 | 🟡 Medio | 0 | VAC | «Ver convocatoria», «Búsqueda rápida» y «Compartir» llevan o dicen algo equivocado | — | ✅ 2026-11-29, sin ticket |
 | HZ-128 | ⚪ Bajo | 0 | GEN | `/comunidad` y `/empresa/vacantes` a veces avisan de un desfase de hidratación en desarrollo | — | ✅ 2026-11-30, sin ticket (solo en desarrollo) |
 | HZ-129 | 🟡 Medio | 2 | GEN | El muro no muestra lo recién publicado hasta recargar la página | — (comunidad, DEC-058) | ✅ 2026-11-29, sin ticket |
-| HZ-130 | ⚪ Bajo | 2 | GEN | «Seguir» a una empresa dice algo falso, aparece sin sesión y no recarga su perfil | — (comunidad, DEC-058) | ✅ 2026-11-29, sin ticket |
+| HZ-130 | ⚪ Bajo | 2 | GEN | «Seguir» a una empresa dice algo falso, aparece sin sesión y no recarga su perfil | ✅ DEC-097 | ⚫ Retirado 2026-12-02: ya no se sigue a empresas (DEC-097) |
 | HZ-131 | ⚪ Bajo | 2 | GEN | Los avisos de comunidad llevan a una empresa a `/comunidad`, que es del estudiante | — (comunidad, DEC-058) | ✅ 2026-11-29, sin ticket |
 | HZ-132 | 🟡 Medio | 0 | ADM | Una empresa desactivada parece aprobada y activa en el panel, y «Empresas Activas» la cuenta | ✅ DEC-091 | ✅ 2026-11-29, sin ticket |
 | HZ-133 | 🟡 Medio | 2 | VAC | `/vacantes` pesa 298 KB porque lleva cada logo en base64 dos veces, y alguna vez no hidrató | P-GEN-06 (manejo de archivos) | ✅ 2026-11-30 en las imágenes de la empresa, sin ticket (quedan las fotos de estudiantes) |
@@ -1509,6 +1509,7 @@ cuando el PM lo pida (DEC-077).
   **Queda para cuando se defina la comunidad:** no hay una lista de solicitudes recibidas
   (`obtenerSolicitudesSeguimientoRecibidasAction` no la usa ninguna pantalla), así que la solicitud de quien no compartió
   su perfil, o de una empresa, no se puede contestar.
+- **Retirado (2026-12-02, DEC-097):** ya no hay solicitudes de seguimiento; sus avisos guardados no se muestran.
 
 ### HZ-107 · En `/p`, una experiencia en una empresa de Joby dice «Empresa externa»
 - **Severidad:** ⚪ Bajo · **Verificado** (en Chrome, KAN-39)
@@ -1819,6 +1820,7 @@ cuando el PM lo pida (DEC-077).
 - **Resuelto (2026-11-29, sin ticket):** el texto dice dónde salen; sin sesión, o para la propia empresa, solo se ve
   cuántos la siguen. Con sesión de estudiante o de otra empresa sí sale, aunque todavía no tenga perfil de comunidad (se
   crea al seguir), y si lo tiene se sabe si ya la sigue. Las recargas usan `encodeId`.
+- **Retirado (2026-12-02, DEC-097):** ya no se sigue a empresas; el botón y su contador se quitaron.
 
 ### HZ-131 · Los avisos de comunidad llevan a una empresa a `/comunidad`, que es del estudiante
 - **Severidad:** ⚪ Bajo · **Verificado** (lectura del código, lote 4)

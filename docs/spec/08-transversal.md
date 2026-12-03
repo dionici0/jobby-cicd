@@ -65,7 +65,7 @@ Tamaños aproximados en líneas de código. Los interruptores están en RN-GEN-0
 
 | Función | Qué es y cómo se llega | Costo externo | Acoplamiento con el núcleo | Defectos |
 |---|---|---|---|---|
-| **Comunidad** | Muro, comentarios, "me gusta", seguir, conexiones y grupos por carrera; menú "Comunidad". ~7,500 líneas, 14 modelos | Ninguno | El panel del estudiante crea su perfil de comunidad en cada carga (HZ-22); chat, experiencias e importación con IA usan `PerfilComunidad` | Moderación (HZ-26, DEC-049), HZ-60, HZ-69 (falta «Bloquear»), HZ-106 (en parte), HZ-108. Resueltos con la comunidad apagada (2026-11-29): HZ-45, HZ-109, HZ-129, HZ-130 y HZ-131 |
+| **Comunidad** | Muro general, comentarios, "me gusta" y grupos por carrera, sin seguir ni conexiones (DEC-097); menú "Comunidad". ~7,500 líneas, 14 modelos | Ninguno | El panel del estudiante crea su perfil de comunidad en cada carga (HZ-22); chat, experiencias e importación con IA usan `PerfilComunidad` | Moderación (HZ-26, DEC-049), HZ-60, HZ-69 (falta «Bloquear»), HZ-106 (en parte), HZ-108. Resueltos con la comunidad apagada (2026-11-29): HZ-45, HZ-109, HZ-129, HZ-130 y HZ-131 |
 | **Chat** | Mensajes empresa–estudiante con invitación ("Invitar a Conversar") y documentos con permiso; menú "Mensajes" y chat flotante. ~4,700 líneas, 6 modelos | Un correo por mensaje (HZ-70); conexión abierta en Vercel y consulta cada 20 s; se define al completar el MVP si entra en la versión final (P-GEN-05) | El panel del estudiante lo consulta en cada carga (HZ-22); seleccionar crea una invitación (HZ-23, DEC-037 la retira); borrar una vacante con chats falla | HZ-24, HZ-65, HZ-71, HZ-74, HZ-80 |
 | **Recomendaciones de vacantes** | Widget «Recomendadas para ti» en `/inicio` del estudiante: hasta 4 vacantes que piden habilidades de su perfil, ordenadas por cuántas coinciden y luego por fecha, con «X de Y habilidades», cuáles tiene y cuáles le faltan (DEC-089, `src/lib/recomendacionesVacantes.ts`). ~200 líneas | Ninguno (sin IA) | Solo lee | Las vacantes de empresas no aprobadas ya no salen (HZ-29, HZ-50 resueltos) |
 
@@ -115,6 +115,7 @@ Código: ✅ Cumple
   - **Comunidad en beta (DEC-096, 2026-12-02):** para la presentación se enciende con `INTERRUPTOR_COMUNIDAD=true` en
     cada entorno, con el chat apagado. Encendida, lleva la etiqueta «Beta» en los menús de estudiante y empresa, en la
     pestaña de la app y en los muros, y «Moderación» aparece en el menú del admin. El valor por defecto sigue apagado.
+    Desde DEC-097 es un solo muro general, sin seguir, solicitudes ni conexiones.
   - **Siguen igual con los dos apagados:**
     - las experiencias, importar el CV con IA y aprobar empresas, que crean el perfil de comunidad cuando lo
       necesitan;
@@ -267,8 +268,8 @@ Decisión: 🟢 Aprobada (DEC-069) · Código: ✅ Cumple (KAN-45; HZ-63, KAN-39
   - **Aparece como "Usuario no disponible", sin foto ni enlace:** comentarios, conversaciones, mensajes,
     notificaciones, candidatos, postulaciones y experiencias. Quien la ve ya no le puede escribir, y el
     documento que haya compartido no se muestra.
-  - **No deja seguir, conectar, invitar, escribir, comentar ni reaccionar:** responde «Esta cuenta ya no
-    está disponible.». Dejar de seguir sí se puede.
+  - **No deja invitar, escribir, comentar ni reaccionar:** responde «Esta cuenta ya no está disponible.». (Seguir y
+    conectar ya no existen, DEC-097.)
   - **Nunca se aplica a la propia cuenta.** El admin la ve en su panel y en el expediente de la
     postulación. En los perfiles públicos la ve igual que cualquiera.
   - **Pendiente (PM):** los textos que ya están guardados todavía pueden nombrarla: notificaciones,
