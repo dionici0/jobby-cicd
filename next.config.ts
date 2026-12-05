@@ -7,6 +7,7 @@ import { verificarSecretosObligatorios } from "./src/lib/env";
 verificarSecretosObligatorios();
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   reactCompiler: true,
   experimental: {
     serverActions: {
