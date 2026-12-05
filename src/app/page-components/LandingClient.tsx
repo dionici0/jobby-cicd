@@ -168,7 +168,7 @@ export default function LandingClient() {
                     <div className="space-y-8 max-w-2xl mx-auto lg:mx-0 text-center lg:text-left">
                         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 text-emerald-800 text-xs font-semibold shadow-xs">
                             <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                            Plataforma oficial de Vinculación UT Chetumal
+                            Plataforma oficial de Vinculación-prueba
                         </div>
 
                         <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-slate-900 leading-[1.1]">
